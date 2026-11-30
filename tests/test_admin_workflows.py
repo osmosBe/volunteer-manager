@@ -283,6 +283,7 @@ def test_admin_anonymization_updates_contact_exports_and_printouts(db, monkeypat
         result = client.post(
             f"{detail_path}/anonymisieren",
             data={"confirm": "ANONYMISIEREN"},
+            headers={"Sec-Fetch-Site": "same-origin"},
             follow_redirects=False,
         )
         assert result.status_code == 303
