@@ -179,6 +179,8 @@ curl --fail http://localhost:8000/health/live
 curl --fail http://localhost:8000/health/ready
 ```
 
+The root development Compose file binds port 8000 to IPv4 loopback. The self-hosting files under `deploy/` run with `ENVIRONMENT=production` and default to OIDC. Configure the external origin and identity provider before starting either edition. Both editions pass the optional SMTP and Graph settings from the deployment environment to the application.
+
 ## Docker Compose with SQLite
 
 This is the smallest self-hosted installation. It stores `/data/volunteer.db` in the named volume `volunteer-data` and does not need PostgreSQL or Azure.
