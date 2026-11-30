@@ -68,7 +68,7 @@ def test_bulk_status_and_briefing_confirmation(tmp_path):
 
     app.dependency_overrides[get_db] = override_get_db
     try:
-        client = TestClient(app)
+        client = TestClient(app, headers={"Sec-Fetch-Site": "same-origin"})
         response = client.post(
             "/admin/ehrenamtliche/bulk",
             data={

@@ -56,6 +56,13 @@ jobs:
           python-version: "3.13"
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
+      - name: Upgrade a populated legacy PostgreSQL database
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$POSTGRES_CONTAINER" createdb -U volunteer volunteer_upgrade_test
+          MIGRATION_UPGRADE_TEST_URL="${POSTGRES_TEST_URL%/*}/volunteer_upgrade_test" \
+            pytest tests/test_populated_schema_upgrade.py
       - name: Run deployment database entrypoint twice
         env:
           SEED_DEMO_DATA: "true"
@@ -65,6 +72,8 @@ jobs:
           alembic current
       - name: Verify PostgreSQL model semantics
         run: pytest tests/test_postgres_migrations.py
+      - name: Verify concurrent registrations and check-ins on PostgreSQL
+        run: pytest tests/test_concurrent_bookings.py
 
   infrastructure:
     name: Infrastructure and bootstrap validation
