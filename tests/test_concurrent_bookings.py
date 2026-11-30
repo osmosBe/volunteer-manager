@@ -24,6 +24,7 @@ from app.models import (
     ShiftStatus,
     Team,
     TeamMaterial,
+    Volunteer,
 )
 from app.services.checkins import CheckInError, check_in_assignment
 from app.services.registrations import (
@@ -71,6 +72,7 @@ def booking_db(tmp_path):
         yield sessions, event_id, shift_ids
     finally:
         with sessions.begin() as db:
+            db.execute(delete(Volunteer).where(Volunteer.event_id == event_id))
             db.execute(delete(Event).where(Event.id == event_id))
         engine.dispose()
 
