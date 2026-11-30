@@ -41,7 +41,11 @@ def local_app(monkeypatch, tmp_path):
     monkeypatch.setenv("AUTH_MODE", "easyauth")
     monkeypatch.setenv("APP_BASE_URL", "https://volunteer.example.org")
     get_settings.cache_clear()
-    client = TestClient(app, base_url="https://volunteer.example.org")
+    client = TestClient(
+        app,
+        base_url="https://volunteer.example.org",
+        headers={"Sec-Fetch-Site": "same-origin"},
+    )
     try:
         yield client, session_factory
     finally:
