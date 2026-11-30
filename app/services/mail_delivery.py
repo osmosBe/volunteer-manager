@@ -93,7 +93,7 @@ def send_outbox_message(db: Session, message: OutboxMessage) -> None:
         if not accepted:
             rejected = isinstance(
                 exc,
-                (smtplib.SMTPRecipientsRefused, smtplib.SMTPResponseException),
+                smtplib.SMTPRecipientsRefused | smtplib.SMTPResponseException,
             )
             if not submitting or rejected:
                 message.attempted_at = None
