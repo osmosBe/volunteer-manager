@@ -13,7 +13,7 @@ services:
       migrate:
         condition: service_completed_successfully
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
       APP_NAME: "Volunteer Manager"
       MAIL_FROM_NAME: "Volunteer Manager"
