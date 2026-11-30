@@ -88,6 +88,15 @@ Demo data is fictional, uses only `example.invalid` addresses, and is never enab
 
 ### Outbox operation
 
+For SMTP, use the relay hostname covered by its TLS certificate. Both STARTTLS
+and implicit TLS (SMTPS) verify the hostname and certificate chain against the
+application runtime's CA trust store. For a self-hosted relay with a private CA,
+install its CA certificate in the application's trust store. In a Debian-based
+container image, add the CA certificate as a PEM-encoded `.crt` file under
+`/usr/local/share/ca-certificates/` and run `update-ca-certificates` during the
+image build. Plain SMTP remains available for a trusted local relay when both
+TLS options are switched off.
+
 Registration queues `email_verification`; a change of address queues
 `email_changed_verification`. Both default to automatic. Registration updates
 and cancellations default to manual. Rejections and waitlist promotions default

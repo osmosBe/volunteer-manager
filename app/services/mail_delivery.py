@@ -1,6 +1,7 @@
 """Persistent outbox delivery over the explicitly configured transport."""
 
 import smtplib
+import ssl
 from email.message import EmailMessage
 
 from sqlalchemy import func, select, update
@@ -146,16 +147,26 @@ def _send_smtp(
         _record_invalid_message(db, message.id, "smtp", "invalid_message")
         raise MailDeliveryError("Ungültige E-Mail-Daten.") from exc
 
-    smtp_class = smtplib.SMTP_SSL if configuration.use_ssl else smtplib.SMTP
     _reserve_delivery(db, message.id, "smtp", automatic_only=automatic_only)
     submitting = False
     rejected = False
     submission_error = None
     accepted = False
     try:
-        with smtp_class(configuration.host, configuration.port, timeout=15) as server:
+        if configuration.use_ssl:
+            connection = smtplib.SMTP_SSL(
+                configuration.host,
+                configuration.port,
+                timeout=15,
+                context=ssl.create_default_context(),
+            )
+        else:
+            connection = smtplib.SMTP(
+                configuration.host, configuration.port, timeout=15
+            )
+        with connection as server:
             if configuration.use_starttls:
-                server.starttls()
+                server.starttls(context=ssl.create_default_context())
             if configuration.username:
                 server.login(configuration.username, password or "")
             submitting = True
