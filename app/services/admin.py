@@ -3,7 +3,7 @@
 import json
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.database.session import lock_for_update
@@ -18,7 +18,7 @@ from app.models import (
     VolunteerStatus,
 )
 from app.models.core import utcnow
-from app.services.mail_templates import queue_templated_mail
+from app.services.mail_templates import DISABLED, queue_templated_mail
 
 
 class AdminWorkflowError(ValueError):
@@ -232,7 +232,21 @@ def reject_volunteer(
 
 def anonymize_volunteer(db: Session, volunteer: Volunteer) -> Volunteer:
     """Irreversibly remove personal data while preserving deployment statistics."""
+    # Mail snapshots have their own copies of addresses, names and bearer links.
+    # Include older anonymized records when an operator repeats this action.
+    db.execute(
+        update(OutboxMessage)
+        .where(OutboxMessage.volunteer_id == volunteer.id)
+        .values(
+            recipient_email=None,
+            subject="Anonymisiert",
+            body="",
+            last_error=None,
+            delivery_mode=DISABLED,
+        )
+    )
     if volunteer.anonymized_at is not None:
+        db.commit()
         return volunteer
     marker = f"anonym-{volunteer.id}@example.invalid"
     volunteer.first_name = "Anonymisiert"
