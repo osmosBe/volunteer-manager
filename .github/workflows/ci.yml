@@ -80,6 +80,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Validate Compose authentication and mail settings
+        env:
+          POSTGRES_PASSWORD: local-ci-password
+          DATABASE_URL: postgresql+psycopg://volunteer:local-ci-password@postgres/volunteer
+          SMTP_PASSWORD: fixture-smtp
+          M365_CLIENT_SECRET: fixture-graph
+        run: |
+          docker compose -f docker-compose.yml config --format json |
+            jq -e '.services.app.ports[0].host_ip == "127.0.0.1"'
+          for file in deploy/docker-compose.{sqlite,postgres}.yml; do
+            docker compose -f "$file" config --format json |
+              jq -e '.services["volunteer-manager"].environment |
+                .ENVIRONMENT == "production" and .AUTH_MODE == "oidc" and
+                .ALLOW_INSECURE_AUTH == "false" and
+                .SMTP_PASSWORD == env.SMTP_PASSWORD and .M365_CLIENT_SECRET == env.M365_CLIENT_SECRET'
+          done
       - name: Compile Bicep source
         run: |
           az bicep install --version v0.45.15
