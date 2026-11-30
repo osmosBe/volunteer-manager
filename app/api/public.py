@@ -531,7 +531,7 @@ def submit_registration_edit(
             status_code=422,
         )
     send_pending_automatic_messages(db, volunteer.id)
-    return RedirectResponse(url=f"/anmeldung/{token}/bestaetigung", status_code=303)
+    return RedirectResponse(url="bestaetigung", status_code=303)
 
 
 @router.post("/anmeldung/{token}/zuteilungen/{assignment_id}/stornieren")
@@ -544,4 +544,4 @@ def cancel_registration_assignment(token: str, assignment_id: int, db: DatabaseS
     except RegistrationError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     send_pending_automatic_messages(db, volunteer.id)
-    return RedirectResponse(url=f"/anmeldung/{token}/bestaetigung", status_code=303)
+    return RedirectResponse(url="../../bestaetigung", status_code=303)

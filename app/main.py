@@ -1041,7 +1041,7 @@ def create_team(
     db.flush()
     record_audit(db, action="team.created", entity_type="team", entity_id=team.id)
     db.commit()
-    return RedirectResponse(url=f"/admin/veranstaltungen/{event_id}", status_code=303)
+    return RedirectResponse(url=f"/admin/veranstaltungen/{event.id}", status_code=303)
 
 
 @app.post("/admin/bereiche/{team_id}", tags=["admin"])
@@ -1350,7 +1350,7 @@ def create_shift(
     db.flush()
     record_audit(db, action="shift.created", entity_type="shift", entity_id=shift.id)
     db.commit()
-    return RedirectResponse(url=f"/admin/veranstaltungen/{event_id}", status_code=303)
+    return RedirectResponse(url=f"/admin/veranstaltungen/{event.id}", status_code=303)
 
 
 @app.get("/admin/schichten/{shift_id}/bearbeiten", tags=["admin"])
@@ -2250,7 +2250,7 @@ def create_briefing(
     )
     db.commit()
     return RedirectResponse(
-        url=f"/admin/veranstaltungen/{event_id}/briefings", status_code=303
+        url=f"/admin/veranstaltungen/{event.id}/briefings", status_code=303
     )
 
 
