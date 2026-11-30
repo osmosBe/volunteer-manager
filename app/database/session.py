@@ -74,6 +74,15 @@ def reserve_sqlite_writer(db: Session) -> None:
             connection.exec_driver_sql("BEGIN IMMEDIATE")
 
 
+def lock_for_update(db: Session, instance: object) -> None:
+    """Acquire the parent lock before reading its current related rows."""
+    reserve_sqlite_writer(db)
+    # A joined eager load in the locking statement can see an earlier snapshot
+    # of children while PostgreSQL is waiting for the parent row.
+    db.refresh(instance, attribute_names=["id"], with_for_update=True)
+    db.expire(instance)
+
+
 def get_engine() -> Engine:
     global _engine, _engine_url
 

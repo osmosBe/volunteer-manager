@@ -16,7 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.config.settings import get_settings
-from app.database.session import reserve_sqlite_writer
+from app.database.session import lock_for_update, reserve_sqlite_writer
 from app.models import (
     AgeGroup,
     AssignmentSource,
@@ -382,8 +382,7 @@ def update_registration(
         if not value.strip():
             raise RegistrationError(message, field_name)
 
-    reserve_sqlite_writer(db)
-    db.refresh(volunteer, with_for_update={"of": Volunteer})
+    lock_for_update(db, volunteer)
     event = db.get(Event, volunteer.event_id)
     if event is None:
         raise RegistrationError("Die Veranstaltung wurde nicht gefunden.")

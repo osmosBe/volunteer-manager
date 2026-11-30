@@ -3,7 +3,7 @@
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.database.session import reserve_sqlite_writer
+from app.database.session import lock_for_update
 from app.models import (
     AssignmentStatus,
     CheckIn,
@@ -35,8 +35,7 @@ def check_in_assignment(
     other: str | None,
     material_ids: list[int] | None = None,
 ) -> CheckIn:
-    reserve_sqlite_writer(db)
-    db.refresh(assignment, with_for_update={"of": ShiftAssignment})
+    lock_for_update(db, assignment)
     if assignment.assignment_status not in {
         AssignmentStatus.confirmed,
         AssignmentStatus.checked_in,
@@ -104,8 +103,7 @@ def check_out_assignment(
     *,
     goodiebag_received: bool = False,
 ) -> CheckIn:
-    reserve_sqlite_writer(db)
-    db.refresh(assignment, with_for_update={"of": ShiftAssignment})
+    lock_for_update(db, assignment)
     if assignment.checkin is None or assignment.checkin.checked_in_at is None:
         raise CheckInError("Diese Zuteilung wurde noch nicht eingecheckt.")
     if goodiebag_received and not goodiebag_is_offered(assignment.shift):

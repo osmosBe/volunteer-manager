@@ -15,13 +15,17 @@ from app.database.session import create_database_engine
 from app.models import (
     AssignmentStatus,
     CheckIn,
+    CheckInMaterial,
     Event,
     EventStatus,
+    Role,
     Shift,
     ShiftAssignment,
     ShiftStatus,
+    Team,
+    TeamMaterial,
 )
-from app.services.checkins import check_in_assignment
+from app.services.checkins import CheckInError, check_in_assignment
 from app.services.registrations import (
     RegistrationData,
     RegistrationError,
@@ -169,4 +173,55 @@ def test_parallel_checkin_reuses_the_original_checkin(booking_db):
         assert (
             db.get(ShiftAssignment, assignment_id).assignment_status
             == AssignmentStatus.checked_in
+        )
+
+
+def test_parallel_checkin_respects_shared_material_stock(booking_db):
+    sessions, event_id, (shift_id, _) = booking_db
+    with sessions.begin() as db:
+        shift = db.get(Shift, shift_id)
+        shift.needed_count = 2
+        team = Team(event_id=event_id, name="Test team")
+        shift.role = Role(team=team, name="Helper")
+        material = TeamMaterial(team=team, name="Radio", quantity_available=1)
+        db.add(material)
+        db.flush()
+        material_id = material.id
+    with sessions() as db:
+        event = db.get(Event, event_id)
+        assignments = [
+            create_registration(db, event, contact(i), [shift_id]).assignments[0].id
+            for i in range(2)
+        ]
+    ready = Barrier(2)
+
+    def issue(assignment_id):
+        with sessions() as db:
+            assignment = db.get(ShiftAssignment, assignment_id)
+            ready.wait(timeout=15)
+            try:
+                check_in_assignment(
+                    db,
+                    assignment,
+                    lanyard=False,
+                    wristband=False,
+                    radio=False,
+                    other=None,
+                    material_ids=[material_id],
+                )
+            except CheckInError as exc:
+                assert "nicht mehr verfügbar" in str(exc)
+                return "unavailable"
+            return "issued"
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        assert sorted(executor.map(issue, assignments)) == ["issued", "unavailable"]
+    with sessions() as db:
+        assert (
+            db.scalar(
+                select(func.sum(CheckInMaterial.quantity_issued)).where(
+                    CheckInMaterial.material_id == material_id
+                )
+            )
+            == 1
         )
