@@ -90,14 +90,13 @@ def test_admin_can_create_plan_edit_and_duplicate_event(tmp_path):
             "/admin/ehrenamtliche/"
         )
 
-        assert (
-            client.post(
-                f"/admin/veranstaltungen/{event_id}/bereiche",
-                data={"name": "Awareness"},
-                follow_redirects=False,
-            ).status_code
-            == 303
+        team_response = client.post(
+            f"/admin/veranstaltungen/{event_id}/bereiche",
+            data={"name": "Awareness"},
+            follow_redirects=False,
         )
+        assert team_response.status_code == 303
+        assert team_response.headers["location"] == event_url
         with Session() as db:
             event = db.get(Event, event_id)
             team_id = event.teams[0].id
@@ -179,6 +178,14 @@ def test_admin_can_create_plan_edit_and_duplicate_event(tmp_path):
             follow_redirects=False,
         )
         assert shift_response.status_code == 303
+        assert shift_response.headers["location"] == event_url
+        briefing = client.post(
+            f"{event_url}/briefings",
+            data={"title": "Briefing", "content": "Treffpunkt Infostand"},
+            follow_redirects=False,
+        )
+        assert briefing.status_code == 303
+        assert briefing.headers["location"] == f"{event_url}/briefings"
         with Session() as db:
             shift_id = db.query(Shift).one().id
         assert (

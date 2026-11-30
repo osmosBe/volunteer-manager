@@ -189,11 +189,26 @@ def test_public_registration_and_cancellation_flow(tmp_path):
         assert 'data-error-for="email"' in invalid_edit.text
         assert 'name="first_name" value="Geändert"' in invalid_edit.text
         assert 'name="email" value="weiterhin-keine-adresse"' in invalid_edit.text
+        saved = client.post(
+            f"/anmeldung/{token}/bearbeiten",
+            data={
+                "first_name": "Alex",
+                "last_name": "Muster",
+                "email": "alex@example.org",
+                "birth_date": "1990-01-01",
+                "contact_consent": "true",
+                "shift_ids": str(shift_id),
+            },
+            follow_redirects=False,
+        )
+        assert saved.status_code == 303
+        assert saved.next_request.url == client.base_url.join(confirmation_url)
         cancelled = client.post(
             f"/anmeldung/{token}/zuteilungen/{assignment_id}/stornieren",
             follow_redirects=False,
         )
         assert cancelled.status_code == 303
+        assert cancelled.next_request.url == client.base_url.join(confirmation_url)
         assert "Storniert" in client.get(confirmation_url).text
         assert client.get(f"/anmeldung/{token}/zuteilungen/1/qr.svg").status_code == 404
     finally:
