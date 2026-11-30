@@ -77,6 +77,8 @@ def send_outbox_message(db: Session, message: OutboxMessage) -> None:
     smtp_class = smtplib.SMTP_SSL if configuration.use_ssl else smtplib.SMTP
     _reserve_delivery(db, message.id, "smtp")
     submitting = False
+    rejected = False
+    submission_error = None
     accepted = False
     try:
         with smtp_class(configuration.host, configuration.port, timeout=15) as server:
@@ -85,20 +87,25 @@ def send_outbox_message(db: Session, message: OutboxMessage) -> None:
             if configuration.username:
                 server.login(configuration.username, password or "")
             submitting = True
-            server.send_message(email)
+            try:
+                server.send_message(email)
+            except (OSError, smtplib.SMTPException) as exc:
+                # QUIT can mask this exception. Classify the submission itself.
+                submission_error = type(exc).__name__
+                rejected = isinstance(exc, smtplib.SMTPRecipientsRefused) or (
+                    isinstance(exc, smtplib.SMTPResponseException)
+                    and 400 <= exc.smtp_code < 600
+                )
+                raise
             accepted = True
     except (OSError, smtplib.SMTPException) as exc:
         # QUIT can fail after DATA was already acknowledged. Only an explicit
         # rejection or an error before submission is safe to retry.
         if not accepted:
-            rejected = isinstance(
-                exc,
-                smtplib.SMTPRecipientsRefused | smtplib.SMTPResponseException,
-            )
             if not submitting or rejected:
                 message.attempted_at = None
                 message.attempted_via = None
-            message.last_error = type(exc).__name__
+            message.last_error = submission_error or type(exc).__name__
             db.commit()
             raise MailDeliveryError("SMTP-Versand fehlgeschlagen.") from exc
 
