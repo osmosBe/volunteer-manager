@@ -80,6 +80,18 @@ def test_public_registration_and_cancellation_flow(tmp_path):
         valid_form = client.get("/veranstaltungen/volunteer-test/anmeldung")
         assert "data-form-error-summary" not in valid_form.text
         assert "/static/js/forms.js" in valid_form.text
+        for field_name, max_length in {
+            "first_name": 100,
+            "last_name": 100,
+            "email": 255,
+            "phone": 50,
+            "pronouns": 100,
+        }.items():
+            assert re.search(
+                rf'<input(?=[^>]*name="{field_name}")'
+                rf'(?=[^>]*maxlength="{max_length}")[^>]*>',
+                valid_form.text,
+            )
         missing_required = client.post(
             "/veranstaltungen/volunteer-test/anmeldung",
             data={
@@ -116,6 +128,20 @@ def test_public_registration_and_cancellation_flow(tmp_path):
         assert 'aria-describedby="email-help email-error"' in invalid_email.text
         assert 'value="&lt;script&gt;alert(1)&lt;/script&gt;"' in invalid_email.text
         assert 'value="<script>alert(1)</script>"' not in invalid_email.text
+        too_long = client.post(
+            "/veranstaltungen/volunteer-test/anmeldung",
+            data={
+                "first_name": "A" * 101,
+                "last_name": "Muster",
+                "email": "alex@example.org",
+                "birth_date": "1990-01-01",
+                "contact_consent": "true",
+                "shift_ids": str(shift_id),
+            },
+        )
+        assert too_long.status_code == 422
+        assert 'data-error-for="first_name"' in too_long.text
+        assert "maximal 100 Zeichen" in too_long.text
         invalid = client.post(
             "/veranstaltungen/volunteer-test/anmeldung",
             data={
@@ -198,6 +224,10 @@ def test_public_registration_and_cancellation_flow(tmp_path):
         edit = client.get(f"/anmeldung/{confirmation_url.split('/')[2]}/bearbeiten")
         assert edit.status_code == 200
         assert "Alex" in edit.text
+        assert re.search(
+            r'<input(?=[^>]*name="phone")(?=[^>]*maxlength="50")[^>]*>',
+            edit.text,
+        )
         assignment_id = 1
         token = confirmation_url.split("/")[2]
         invalid_edit = client.post(
