@@ -84,11 +84,11 @@
   <fieldset class="mb-4">
     <legend class="h3">2. Deine Daten</legend>
     <div class="row g-3">
-      <div class="col-md-6"><label class="form-label" for="first_name">Vorname</label><input class="form-control{% if field_errors.get('first_name') %} is-invalid{% endif %}" required autocomplete="given-name" id="first_name" name="first_name" value="{{ form_values.first_name or '' }}"{% if field_errors.get('first_name') %} aria-invalid="true" aria-describedby="first_name-error"{% endif %}>{{ field_error("first_name", field_errors) }}</div>
-      <div class="col-md-6"><label class="form-label" for="last_name">Nachname</label><input class="form-control{% if field_errors.get('last_name') %} is-invalid{% endif %}" required autocomplete="family-name" id="last_name" name="last_name" value="{{ form_values.last_name or '' }}"{% if field_errors.get('last_name') %} aria-invalid="true" aria-describedby="last_name-error"{% endif %}>{{ field_error("last_name", field_errors) }}</div>
+      <div class="col-md-6"><label class="form-label" for="first_name">Vorname</label><input class="form-control{% if field_errors.get('first_name') %} is-invalid{% endif %}" required maxlength="100" autocomplete="given-name" id="first_name" name="first_name" value="{{ form_values.first_name or '' }}"{% if field_errors.get('first_name') %} aria-invalid="true" aria-describedby="first_name-error"{% endif %}>{{ field_error("first_name", field_errors) }}</div>
+      <div class="col-md-6"><label class="form-label" for="last_name">Nachname</label><input class="form-control{% if field_errors.get('last_name') %} is-invalid{% endif %}" required maxlength="100" autocomplete="family-name" id="last_name" name="last_name" value="{{ form_values.last_name or '' }}"{% if field_errors.get('last_name') %} aria-invalid="true" aria-describedby="last_name-error"{% endif %}>{{ field_error("last_name", field_errors) }}</div>
       <div class="col-md-6">
         <label class="form-label" for="email">E-Mail-Adresse</label>
-        <input class="form-control{% if field_errors.get('email') %} is-invalid{% endif %}" required autocomplete="email" type="email" id="email" name="email" value="{{ form_values.email or '' }}"{% if field_errors.get('email') %} aria-invalid="true" aria-describedby="email-help email-error"{% else %} aria-describedby="email-help"{% endif %}>
+        <input class="form-control{% if field_errors.get('email') %} is-invalid{% endif %}" required maxlength="255" autocomplete="email" type="email" id="email" name="email" value="{{ form_values.email or '' }}"{% if field_errors.get('email') %} aria-invalid="true" aria-describedby="email-help email-error"{% else %} aria-describedby="email-help"{% endif %}>
         {{ field_error("email", field_errors) }}
         <div class="form-text" id="email-help">Die Adresse wird zusätzlich serverseitig validiert.</div>
       </div>
@@ -98,8 +98,8 @@
         {{ field_error("birth_date", field_errors) }}
         <div class="form-text" id="birth-date-help">Wird zur Prüfung der Altersfreigabe am Veranstaltungstag verwendet.</div>
       </div>
-      <div class="col-md-6"><label class="form-label" for="phone">Telefonnummer <span class="text-muted">(optional)</span></label><input class="form-control" autocomplete="tel" type="tel" id="phone" name="phone" value="{{ form_values.phone or '' }}"></div>
-      <div class="col-md-6"><label class="form-label" for="pronouns">Pronomen <span class="text-muted">(optional)</span></label><input class="form-control" id="pronouns" name="pronouns" value="{{ form_values.pronouns or '' }}"></div>
+      <div class="col-md-6"><label class="form-label" for="phone">Telefonnummer <span class="text-muted">(optional)</span></label><input class="form-control" maxlength="50" autocomplete="tel" type="tel" id="phone" name="phone" value="{{ form_values.phone or '' }}"></div>
+      <div class="col-md-6"><label class="form-label" for="pronouns">Pronomen <span class="text-muted">(optional)</span></label><input class="form-control" maxlength="100" id="pronouns" name="pronouns" value="{{ form_values.pronouns or '' }}"></div>
     </div>
   </fieldset>
 

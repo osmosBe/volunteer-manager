@@ -51,6 +51,12 @@ ACTIVE_ASSIGNMENT_STATUSES = (
     AssignmentStatus.attended,
 )
 EMAIL_VERIFICATION_TTL = timedelta(hours=72)
+CONTACT_FIELD_LIMITS = {
+    "first_name": 100,
+    "last_name": 100,
+    "phone": 50,
+    "pronouns": 100,
+}
 
 
 @dataclass(frozen=True)
@@ -79,6 +85,16 @@ class RegistrationResult:
     volunteer: Volunteer
     assignments: tuple[ShiftAssignment, ...]
     edit_token: str
+
+
+def _validate_contact_field_lengths(data: RegistrationData) -> None:
+    for field_name, max_length in CONTACT_FIELD_LIMITS.items():
+        value = getattr(data, field_name)
+        if value is not None and len(value.strip()) > max_length:
+            raise RegistrationError(
+                f"Dieses Feld darf maximal {max_length} Zeichen enthalten.",
+                field_name,
+            )
 
 
 def hash_edit_token(token: str) -> str:
@@ -281,6 +297,7 @@ def create_registration(
     ):
         if not value.strip():
             raise RegistrationError(message, field_name)
+    _validate_contact_field_lengths(data)
 
     reserve_sqlite_writer(db)
     _validate_event_is_open(event)
@@ -305,8 +322,8 @@ def create_registration(
         privacy_version=data.privacy_version,
         edit_token_hash=hash_edit_token(edit_token),
         status=VolunteerStatus.submitted,
-        phone=data.phone,
-        pronouns=data.pronouns,
+        phone=(data.phone.strip() or None) if data.phone is not None else None,
+        pronouns=(data.pronouns.strip() or None) if data.pronouns is not None else None,
         age_group=age_group,
         birth_date=data.birth_date,
         emergency_contact_name=data.emergency_contact_name,
@@ -381,6 +398,7 @@ def update_registration(
     ):
         if not value.strip():
             raise RegistrationError(message, field_name)
+    _validate_contact_field_lengths(data)
 
     lock_for_update(db, volunteer)
     event = db.get(Event, volunteer.event_id)
@@ -444,8 +462,10 @@ def update_registration(
     volunteer.email = email
     volunteer.email_normalized = email
     volunteer.email_hash = deterministic_email_hash(email)
-    volunteer.phone = data.phone
-    volunteer.pronouns = data.pronouns
+    volunteer.phone = (data.phone.strip() or None) if data.phone is not None else None
+    volunteer.pronouns = (
+        (data.pronouns.strip() or None) if data.pronouns is not None else None
+    )
     volunteer.birth_date = data.birth_date
     volunteer.age_group = age_group
     volunteer.contact_consent = True

@@ -1,4 +1,5 @@
 import re
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
@@ -80,6 +81,37 @@ def registration_data(email="person@example.org"):
         birth_date=date(1990, 1, 1),
         contact_consent=True,
     )
+
+
+@pytest.mark.parametrize(
+    ("field_name", "value"),
+    [
+        ("first_name", "A" * 101),
+        ("last_name", "B" * 101),
+        ("phone", "1" * 51),
+        ("pronouns", "P" * 101),
+    ],
+)
+@pytest.mark.parametrize("operation", ["create", "update"])
+def test_registration_rejects_contact_values_longer_than_the_database_column(
+    db, field_name, value, operation
+):
+    event, first, _ = make_event_and_shifts(db)
+    data = replace(registration_data(), **{field_name: value})
+
+    if operation == "update":
+        existing = create_registration(
+            db, event, registration_data("existing@example.invalid"), [first.id]
+        )
+
+    with pytest.raises(RegistrationError) as error:
+        if operation == "create":
+            create_registration(db, event, data, [first.id])
+        else:
+            update_registration(db, existing.volunteer, data, [first.id])
+
+    assert error.value.field_name == field_name
+    assert "maximal" in str(error.value)
 
 
 def test_registration_confirms_available_shifts_and_stores_only_token_hash(db):
