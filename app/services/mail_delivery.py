@@ -3,13 +3,13 @@
 import smtplib
 from email.message import EmailMessage
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.config.settings import get_settings
 from app.models import OutboxMessage, SMTPConfiguration, Volunteer
 from app.models.core import utcnow
-from app.services.mail_templates import AUTOMATIC
+from app.services.mail_templates import AUTOMATIC, MANUAL
 
 
 class MailDeliveryError(RuntimeError):
@@ -23,6 +23,28 @@ def get_smtp_configuration(db: Session) -> SMTPConfiguration | None:
 def smtp_password_configured() -> bool:
     secret = get_settings().smtp_password
     return bool(secret and secret.get_secret_value())
+
+
+def _reserve_delivery(db: Session, message_id: int, transport: str) -> None:
+    # A committed reservation survives a process exit after provider acceptance.
+    # Row counts from the conditional write work on both SQLite and PostgreSQL.
+    reservation = db.execute(
+        update(OutboxMessage)
+        .where(
+            OutboxMessage.id == message_id,
+            OutboxMessage.sent_at.is_(None),
+            OutboxMessage.attempted_at.is_(None),
+            OutboxMessage.delivery_mode.in_([AUTOMATIC, MANUAL]),
+            OutboxMessage.volunteer_id.in_(
+                select(Volunteer.id).where(Volunteer.anonymized_at.is_(None))
+            ),
+        )
+        .values(attempted_at=utcnow(), attempted_via=transport, last_error=None)
+    )
+    if reservation.rowcount != 1:
+        db.rollback()
+        raise MailDeliveryError("Die Nachricht ist nicht zum Versand verfügbar.")
+    db.commit()
 
 
 def send_outbox_message(db: Session, message: OutboxMessage) -> None:
@@ -53,17 +75,32 @@ def send_outbox_message(db: Session, message: OutboxMessage) -> None:
     email.set_content(message.body)
 
     smtp_class = smtplib.SMTP_SSL if configuration.use_ssl else smtplib.SMTP
+    _reserve_delivery(db, message.id, "smtp")
+    submitting = False
+    accepted = False
     try:
         with smtp_class(configuration.host, configuration.port, timeout=15) as server:
             if configuration.use_starttls:
                 server.starttls()
             if configuration.username:
                 server.login(configuration.username, password or "")
+            submitting = True
             server.send_message(email)
+            accepted = True
     except (OSError, smtplib.SMTPException) as exc:
-        message.last_error = type(exc).__name__
-        db.commit()
-        raise MailDeliveryError("SMTP-Versand fehlgeschlagen.") from exc
+        # QUIT can fail after DATA was already acknowledged. Only an explicit
+        # rejection or an error before submission is safe to retry.
+        if not accepted:
+            rejected = isinstance(
+                exc,
+                (smtplib.SMTPRecipientsRefused, smtplib.SMTPResponseException),
+            )
+            if not submitting or rejected:
+                message.attempted_at = None
+                message.attempted_via = None
+            message.last_error = type(exc).__name__
+            db.commit()
+            raise MailDeliveryError("SMTP-Versand fehlgeschlagen.") from exc
 
     message.sent_at = utcnow()
     message.last_error = None
@@ -82,6 +119,8 @@ def send_pending_automatic_messages(db: Session, volunteer_id: int) -> None:
                 OutboxMessage.volunteer_id == volunteer_id,
                 OutboxMessage.delivery_mode == AUTOMATIC,
                 OutboxMessage.sent_at.is_(None),
+                OutboxMessage.attempted_at.is_(None),
+                OutboxMessage.last_error.is_(None),
             )
             .order_by(OutboxMessage.id)
         )

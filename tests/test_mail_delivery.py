@@ -1,3 +1,6 @@
+import smtplib
+
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
 
@@ -14,7 +17,9 @@ from app.models import (
     SMTPConfiguration,
     Volunteer,
 )
+from app.models.core import utcnow
 from app.services.mail_delivery import (
+    MailDeliveryError,
     send_outbox_message,
     send_pending_automatic_messages,
 )
@@ -212,3 +217,83 @@ def test_admin_can_edit_template_and_disable_an_outbox_flow(tmp_path):
             assert queue_templated_mail(db, volunteer, "registration_updated") is None
     finally:
         app.dependency_overrides.clear()
+
+
+def test_committed_reservation_prevents_duplicate_submission(tmp_path, monkeypatch):
+    Session = build_mail_database(tmp_path)
+    deliveries = []
+
+    class ConcurrentSMTP(FakeSMTP):
+        def send_message(self, email):
+            with Session() as competing:
+                row = competing.get(OutboxMessage, message_id)
+                with pytest.raises(MailDeliveryError):
+                    send_outbox_message(competing, row)
+            deliveries.append(email)
+
+    monkeypatch.setattr("app.services.mail_delivery.smtplib.SMTP", ConcurrentSMTP)
+    with Session() as db:
+        db.add(
+            SMTPConfiguration(
+                host="smtp.example.org", from_email="test@example.org", enabled=True
+            )
+        )
+        row = add_message(db)
+        message_id = row.id
+        send_outbox_message(db, row)
+        assert row.sent_at is not None
+        assert row.attempted_via == "smtp"
+        assert len(deliveries) == 1
+
+
+def test_uncertain_smtp_attempt_stays_reserved(tmp_path, monkeypatch):
+    Session = build_mail_database(tmp_path)
+    attempts = []
+
+    class InterruptedSMTP(FakeSMTP):
+        def send_message(self, email):
+            attempts.append(email)
+            raise smtplib.SMTPServerDisconnected("connection lost")
+
+    monkeypatch.setattr("app.services.mail_delivery.smtplib.SMTP", InterruptedSMTP)
+    with Session() as db:
+        db.add(
+            SMTPConfiguration(
+                host="smtp.example.org", from_email="test@example.org", enabled=True
+            )
+        )
+        row = add_message(db)
+        row.delivery_mode = "automatic"
+        db.commit()
+        with pytest.raises(MailDeliveryError):
+            send_outbox_message(db, row)
+        assert row.sent_at is None
+        assert row.attempted_at is not None
+        assert row.last_error == "SMTPServerDisconnected"
+        send_pending_automatic_messages(db, row.volunteer_id)
+        with pytest.raises(MailDeliveryError):
+            send_outbox_message(db, row)
+        assert len(attempts) == 1
+
+
+def test_anonymized_recipient_cannot_receive_a_pending_snapshot(tmp_path, monkeypatch):
+    Session = build_mail_database(tmp_path)
+    monkeypatch.setattr("app.services.mail_delivery.smtplib.SMTP", FakeSMTP)
+    FakeSMTP.sent_messages.clear()
+    with Session() as db:
+        db.add(
+            SMTPConfiguration(
+                host="smtp.example.org", from_email="test@example.org", enabled=True
+            )
+        )
+        row = add_message(db)
+        volunteer = db.get(Volunteer, row.volunteer_id)
+        volunteer.anonymized_at = utcnow()
+        row.delivery_mode = "automatic"
+        db.commit()
+        send_pending_automatic_messages(db, row.volunteer_id)
+        with pytest.raises(MailDeliveryError):
+            send_outbox_message(db, row)
+        assert not FakeSMTP.sent_messages
+        assert row.attempted_at is None
+        assert row.sent_at is None
