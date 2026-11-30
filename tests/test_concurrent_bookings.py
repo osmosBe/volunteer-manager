@@ -18,6 +18,7 @@ from app.models import (
     CheckInMaterial,
     Event,
     EventStatus,
+    OutboxMessage,
     Role,
     Shift,
     ShiftAssignment,
@@ -25,6 +26,12 @@ from app.models import (
     Team,
     TeamMaterial,
     Volunteer,
+)
+from app.services.admin import (
+    AdminWorkflowError,
+    assign_volunteer,
+    change_assignment_status,
+    promote_first_waitlisted,
 )
 from app.services.checkins import CheckInError, check_in_assignment
 from app.services.registrations import (
@@ -223,6 +230,109 @@ def test_parallel_checkin_respects_shared_material_stock(booking_db):
             db.scalar(
                 select(func.sum(CheckInMaterial.quantity_issued)).where(
                     CheckInMaterial.material_id == material_id
+                )
+            )
+            == 1
+        )
+
+
+@pytest.mark.parametrize("admin_action", ["assign", "confirm", "promote"])
+def test_admin_and_public_booking_share_the_last_place(booking_db, admin_action):
+    sessions, event_id, (shift_id, other_shift) = booking_db
+    with sessions() as db:
+        event = db.get(Event, event_id)
+        volunteer = create_registration(db, event, contact(1), [other_shift]).volunteer
+        volunteer_id = volunteer.id
+        shift = db.get(Shift, shift_id)
+        shift.waitlist_capacity = None
+        db.commit()
+        if admin_action != "assign":
+            waiting_id = assign_volunteer(
+                db, volunteer, shift, status=AssignmentStatus.waitlisted
+            ).id
+    ready = Barrier(2)
+
+    def book(mode):
+        with sessions() as db:
+            shift = db.get(Shift, shift_id)
+            # Load the pre-request view in both sessions before either one writes.
+            assert not any(
+                a.assignment_status == AssignmentStatus.confirmed
+                for a in shift.assignments
+            )
+            ready.wait(timeout=15)
+            try:
+                if mode == "public":
+                    create_registration(
+                        db, db.get(Event, event_id), contact(2), [shift_id]
+                    )
+                elif mode == "assign":
+                    assign_volunteer(db, db.get(Volunteer, volunteer_id), shift)
+                elif mode == "confirm":
+                    change_assignment_status(
+                        db,
+                        db.get(ShiftAssignment, waiting_id),
+                        AssignmentStatus.confirmed,
+                    )
+                else:
+                    promote_first_waitlisted(db, shift)
+            except (AdminWorkflowError, RegistrationError) as exc:
+                assert "voll" in str(exc) or "keinen freien Platz" in str(exc)
+                return "full"
+            return "confirmed"
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        assert sorted(executor.map(book, [admin_action, "public"])) == [
+            "confirmed",
+            "full",
+        ]
+    with sessions() as db:
+        confirmed = db.scalars(
+            select(ShiftAssignment).where(
+                ShiftAssignment.shift_id == shift_id,
+                ShiftAssignment.assignment_status == AssignmentStatus.confirmed,
+            )
+        ).one()
+        notices = db.scalar(
+            select(func.count(OutboxMessage.id)).where(
+                OutboxMessage.volunteer_id == volunteer_id,
+                OutboxMessage.kind == "waitlist_promoted",
+            )
+        )
+        assert notices == int(
+            admin_action == "promote" and confirmed.volunteer_id == volunteer_id
+        )
+
+
+def test_promotion_can_be_retried_after_outbox_write_fails(booking_db, monkeypatch):
+    sessions, event_id, (shift_id, other_shift) = booking_db
+    with sessions() as db:
+        event = db.get(Event, event_id)
+        volunteer = create_registration(db, event, contact(1), [other_shift]).volunteer
+        volunteer_id = volunteer.id
+        assignment_id = assign_volunteer(
+            db, volunteer, db.get(Shift, shift_id), status=AssignmentStatus.waitlisted
+        ).id
+
+    def fail_queue(*args, **kwargs):
+        raise RuntimeError("Simulated outbox failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("app.services.admin.queue_templated_mail", fail_queue)
+        with sessions() as db, pytest.raises(RuntimeError, match="Simulated outbox"):
+            promote_first_waitlisted(db, db.get(Shift, shift_id))
+
+    with sessions() as db:
+        assert (
+            db.get(ShiftAssignment, assignment_id).assignment_status
+            == AssignmentStatus.waitlisted
+        )
+        assert promote_first_waitlisted(db, db.get(Shift, shift_id)).id == assignment_id
+        assert (
+            db.scalar(
+                select(func.count(OutboxMessage.id)).where(
+                    OutboxMessage.volunteer_id == volunteer_id,
+                    OutboxMessage.kind == "waitlist_promoted",
                 )
             )
             == 1

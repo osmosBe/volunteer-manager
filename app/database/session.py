@@ -79,7 +79,8 @@ def lock_for_update(db: Session, instance: object) -> None:
     reserve_sqlite_writer(db)
     # A joined eager load in the locking statement can see an earlier snapshot
     # of children while PostgreSQL is waiting for the parent row.
-    db.refresh(instance, attribute_names=["id"], with_for_update=True)
+    # Serialize writers while allowing PostgreSQL to check referencing keys.
+    db.refresh(instance, attribute_names=["id"], with_for_update={"key_share": True})
     db.expire(instance)
 
 
