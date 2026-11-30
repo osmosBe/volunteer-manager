@@ -2064,6 +2064,8 @@ def send_outbox_message_admin(
     record_audit(
         db,
         action="outbox.sent",
+        actor=admin_user.user_id,
+        changes={"transport": message.attempted_via},
         entity_type="outbox_message",
         entity_id=message.id,
     )
@@ -2082,7 +2084,12 @@ def change_outbox_transport(
     except MailDeliveryError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     record_audit(
-        db, action="outbox.transport_changed", entity_type="outbox", entity_id=1
+        db,
+        action="outbox.transport_changed",
+        entity_type="outbox",
+        entity_id=1,
+        actor=admin_user.user_id,
+        changes={"transport": transport},
     )
     db.commit()
     return RedirectResponse(url="/admin/outbox", status_code=303)
@@ -2105,7 +2112,14 @@ def send_outbox_batch(
     ids = list(dict.fromkeys(message_ids))
     sent = deliver_automatic_ids(db, ids, transport)
     request.session["outbox_batch"] = f"{sent} von {len(ids)} Nachrichten übergeben."
-    record_audit(db, action="outbox.batch_processed", entity_type="outbox", entity_id=1)
+    record_audit(
+        db,
+        action="outbox.batch_processed",
+        entity_type="outbox",
+        entity_id=1,
+        actor=admin_user.user_id,
+        changes={"transport": transport, "requested": len(ids), "accepted": sent},
+    )
     db.commit()
     return RedirectResponse(url="/admin/outbox", status_code=303)
 

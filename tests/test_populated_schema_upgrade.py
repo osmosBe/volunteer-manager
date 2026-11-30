@@ -57,11 +57,29 @@ def test_upgrade_preserves_existing_registration(tmp_path):
                         CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
                 """))
 
+    upgrade("20260816_0016")
+    with engine.begin() as conn:
+        conn.execute(text("""
+                INSERT INTO outbox_messages
+                (id, volunteer_id, kind, subject, body, recipient_email, delivery_mode, created_at)
+                VALUES (55, 22, 'email_verification', 'Fixture', 'Fixture',
+                        'fixture@example.invalid', 'automatic', CURRENT_TIMESTAMP)
+                """))
+
     head = ScriptDirectory.from_config(Config("alembic.ini")).get_current_head()
     for _ in range(2):
         upgrade("head")
         with engine.connect() as conn:
             assert conn.scalar(text("SELECT version_num FROM alembic_version")) == head
+            assert (
+                conn.scalar(text("SELECT transport FROM outbox_settings WHERE id = 1"))
+                == "smtp"
+            )
+            waiting = conn.execute(text("""
+                    SELECT delivery_mode, attempted_at, attempted_via, sent_at, last_error
+                    FROM outbox_messages WHERE id = 55
+                    """)).one()
+            assert tuple(waiting) == ("automatic", None, None, None, None)
             record = conn.execute(text("""
                     SELECT e.slug, e.status, v.email, v.status, s.title,
                            a.assignment_status, a.eligibility_status, a.source,

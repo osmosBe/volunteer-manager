@@ -292,3 +292,21 @@ def test_post_login_redirects_to_authorized_landing(
 
     assert response.status_code == 303
     assert response.headers["location"] == expected_location
+
+
+def test_manager_can_inspect_outbox_without_changing_transport_or_processing_batch(
+    permission_app,
+):
+    client, _ = permission_app
+    headers = {**_role_header("Volunteer.Manager"), "Sec-Fetch-Site": "same-origin"}
+    page = client.get("/admin/outbox", headers=headers)
+    assert page.status_code == 200
+    assert 'action="/admin/outbox/versandweg"' not in page.text
+    for path, data in [
+        ("versandweg", {"transport": "smtp"}),
+        ("automatik", {"transport": "smtp", "message_ids": [1]}),
+    ]:
+        assert (
+            client.post(f"/admin/outbox/{path}", headers=headers, data=data).status_code
+            == 403
+        )
