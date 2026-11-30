@@ -52,7 +52,7 @@ That separation keeps the same application image usable in Azure Container Apps,
 - SQLite is supported only for one application replica on a local disk.
 - Generic OIDC login sessions are server-side but currently process-local; use one application replica until a shared session store is implemented.
 - The `police` permission exists as a reserved placeholder and currently grants no routes.
-- The provider-neutral Graph mail foundation and the existing SMTP/outbox workflow coexist. Existing workflows have not all been migrated to `MailService` yet.
+- Administrators choose SMTP or Microsoft Graph under **Outbox**. Existing installations retain SMTP. Graph requires the configured shared mailbox and client-secret credentials. Console is available for local test mail.
 - No local username/password database, bundled identity provider, Redis, Celery, or newsletter system is included.
 
 ## Features
@@ -80,11 +80,52 @@ That separation keeps the same application image usable in Azure Container Apps,
 - Database-backed role, group, and email permission mappings
 - Audited permission and configuration changes
 - Configurable database-backed logo/branding
-- Mail templates, legacy SMTP/outbox administration, and provider-neutral test mail
+- Mail templates, controlled outbox batches, and provider-neutral test mail
 - Safe liveness, readiness, database, authentication, and mail diagnostics
 - PostgreSQL and SQLite schema management through the same Alembic history
 
 Demo data is fictional, uses only `example.invalid` addresses, and is never enabled by default outside the development deployment. Set `DEMO_MODE=true` to show a prominent warning on every HTML page. This visual mode is deliberately independent from `SEED_DEMO_DATA`: the former labels an environment, while the latter changes database contents.
+
+### Outbox operation
+
+Registration queues `email_verification`; a change of address queues
+`email_changed_verification`. Both default to automatic. Registration updates
+and cancellations default to manual. Rejections and waitlist promotions default
+to automatic. Administrators can adjust the mode under **Mailflow & Vorlagen**.
+A disabled template creates no new outbox entry. Briefing creation and
+confirmation currently record application state without queuing a notification.
+
+New workflow events still trigger eligible automatic messages for that person.
+For an existing backlog, open **Outbox** and explicitly submit the displayed
+batch (up to 25 automatic entries). Saving a transport or deploying an upgrade
+does not start the batch. Manual messages use the individual send button.
+Both paths use the displayed transport and show its acceptance time. For a
+reported rejection, check the configuration and retry the individual entry.
+#### Reconcile an interrupted submission
+
+1. Open **Outbox**, note the entry ID, transport and attempt time. Confirm the
+   request has finished or that its process has stopped. Leave the row reserved
+   while an attempt is running or its outcome is uncertain.
+2. Check the original transport privately. For SMTP, correlate submission and
+   the relay queue record by sender, recipient and attempt time. For Graph,
+   consult Exchange message trace and the sending mailbox's Sent Items.
+   A timeout or an empty search does not establish rejection.
+3. Record the provider evidence in the restricted operations log. Keep message
+   bodies, recipient addresses and verification links out of GitHub.
+4. An operator with database access can reconcile **one** confirmed outcome
+   using a transaction. Match the row's `id`, original `attempted_via` and
+   exact stored `attempted_at`, and require `sent_at IS NULL`. Commit only
+   when exactly one row matches.
+   - Confirmed acceptance: set `sent_at` to the verified transport acceptance
+     time and clear `last_error`. Preserve the attempt fields.
+   - Confirmed non-acceptance: clear `attempted_at` and `attempted_via`,
+     set `last_error = 'provider_rejection_confirmed'` and keep `sent_at`
+     empty. This excludes the row from automatic batches. After checking the
+     selected transport and recipient, use the individual send button.
+   - Unresolved: leave the database row reserved.
+
+Rows from before the reservation migration have no attempt timestamp. Consult
+the original transport records before retrying legacy entries with errors.
 
 ## Architecture
 

@@ -79,11 +79,17 @@ from app.services.checkins import (
 )
 from app.services.email_addresses import EmailAddressError, validate_email_address
 from app.services.mail_delivery import (
+    BATCH_LIMIT,
     MailDeliveryError,
+    deliver_automatic_ids,
     get_smtp_configuration,
+    next_outbox_batch,
+    outbox_transport,
     send_outbox_message,
     send_pending_automatic_messages,
+    set_outbox_transport,
     smtp_password_configured,
+    transport_available,
 )
 from app.services.mail_templates import (
     DELIVERY_MODES,
@@ -2033,13 +2039,19 @@ def outbox_preview(
     messages = list(
         db.scalars(select(OutboxMessage).order_by(OutboxMessage.created_at.desc()))
     )
+    transport = outbox_transport(db)
+    can_administer = has_permission(admin_user, "admin", db=db)
     return templates.TemplateResponse(
         "admin_outbox.html",
         {
             "request": request,
             "messages": messages,
-            "smtp_configuration": get_smtp_configuration(db),
-            "smtp_password_configured": smtp_password_configured(),
+            "transport": transport,
+            "transport_ready": transport_available(db, transport),
+            "graph_ready": transport_available(db, "graph"),
+            "can_administer": can_administer,
+            "batch_ids": next_outbox_batch(db) if can_administer else [],
+            "batch_feedback": request.session.pop("outbox_batch", None),
             "mail_templates": ensure_mail_templates(db),
         },
     )
@@ -2047,7 +2059,10 @@ def outbox_preview(
 
 @app.post("/admin/outbox/{message_id}/senden", tags=["admin"])
 def send_outbox_message_admin(
-    message_id: int, db: Session = db_dependency, admin_user=admin_dependency
+    message_id: int,
+    db: Session = db_dependency,
+    admin_user=admin_dependency,
+    transport: Annotated[str | None, Form()] = None,
 ):
     message = db.get(OutboxMessage, message_id)
     if message is None:
@@ -2059,14 +2074,67 @@ def send_outbox_message_admin(
     if message.delivery_mode == "disabled":
         raise HTTPException(status_code=422, detail="Nachricht ist deaktiviert.")
     try:
-        send_outbox_message(db, message)
+        send_outbox_message(db, message, transport=transport)
     except MailDeliveryError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     record_audit(
         db,
         action="outbox.sent",
+        actor=admin_user.user_id,
+        changes={"transport": message.attempted_via},
         entity_type="outbox_message",
         entity_id=message.id,
+    )
+    db.commit()
+    return RedirectResponse(url="/admin/outbox", status_code=303)
+
+
+@app.post("/admin/outbox/versandweg", tags=["admin"])
+def change_outbox_transport(
+    transport: Annotated[str, Form()],
+    db: Session = db_dependency,
+    admin_user=strict_admin_dependency,
+):
+    try:
+        set_outbox_transport(db, transport)
+    except MailDeliveryError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    record_audit(
+        db,
+        action="outbox.transport_changed",
+        entity_type="outbox",
+        entity_id=1,
+        actor=admin_user.user_id,
+        changes={"transport": transport},
+    )
+    db.commit()
+    return RedirectResponse(url="/admin/outbox", status_code=303)
+
+
+@app.post("/admin/outbox/automatik", tags=["admin"])
+def send_outbox_batch(
+    request: Request,
+    message_ids: Annotated[list[int], Form()],
+    transport: Annotated[str, Form()],
+    db: Session = db_dependency,
+    admin_user=strict_admin_dependency,
+):
+    if len(message_ids) > BATCH_LIMIT:
+        raise HTTPException(status_code=422, detail="Zu viele Nachrichten ausgewählt.")
+    if transport != outbox_transport(db) or not transport_available(db, transport):
+        raise HTTPException(
+            status_code=409, detail="Versandweg prüfen und Ansicht neu laden."
+        )
+    ids = list(dict.fromkeys(message_ids))
+    sent = deliver_automatic_ids(db, ids, transport)
+    request.session["outbox_batch"] = f"{sent} von {len(ids)} Nachrichten übergeben."
+    record_audit(
+        db,
+        action="outbox.batch_processed",
+        entity_type="outbox",
+        entity_id=1,
+        actor=admin_user.user_id,
+        changes={"transport": transport, "requested": len(ids), "accepted": sent},
     )
     db.commit()
     return RedirectResponse(url="/admin/outbox", status_code=303)

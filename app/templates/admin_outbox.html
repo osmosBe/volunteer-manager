@@ -4,12 +4,30 @@
     <h1>Outbox</h1>
     <div><a class="btn btn-outline-primary" href="/admin/einstellungen/mail-templates">Mailflow & Vorlagen</a> <a class="btn btn-outline-primary" href="/admin/einstellungen/smtp">SMTP</a></div>
   </div>
-  <p class="alert alert-info">SMTP: {% if smtp_configuration and smtp_configuration.enabled %}aktiv{% else %}deaktiviert{% endif %}; Passwort-Secret: {{ 'vorhanden' if smtp_password_configured else 'fehlt' }}. Automatische Fehler bleiben zur manuellen Wiederholung erhalten.</p>
+  <p>Versandweg: <strong>{{ 'Microsoft Graph' if transport == 'graph' else 'SMTP' }}</strong> · {{ 'einsatzbereit' if transport_ready else 'Konfiguration prüfen' }}</p>
+  {% if can_administer %}
+    <form method="post" action="/admin/outbox/versandweg" class="mb-3">
+      <label for="transport">Versandweg auswählen</label>
+      <select id="transport" name="transport">
+        <option value="smtp" {% if transport == 'smtp' %}selected{% endif %}>SMTP</option>
+        <option value="graph" {% if transport == 'graph' %}selected{% endif %} {% if not graph_ready %}disabled{% endif %}>Microsoft Graph</option>
+      </select>
+      <button class="btn btn-outline-primary">Auswahl speichern</button>
+    </form>
+    {% if batch_ids %}
+      <form method="post" action="/admin/outbox/automatik" class="mb-3">
+        <input type="hidden" name="transport" value="{{ transport }}">
+        {% for id in batch_ids %}<input type="hidden" name="message_ids" value="{{ id }}">{% endfor %}
+        <button class="btn btn-primary" {% if not transport_ready %}disabled{% endif %}>Automatische Nachrichten jetzt versenden ({{ batch_ids|length }})</button>
+      </form>
+    {% endif %}
+  {% endif %}
+  {% if batch_feedback %}<p role="status">{{ batch_feedback }}</p>{% endif %}
   <details class="mb-4"><summary>Wann wird was gesendet?</summary><div class="table-responsive mt-2"><table class="table table-sm"><thead><tr><th>Ereignis</th><th>Auslöser</th><th>Modus</th></tr></thead><tbody>{% for template in mail_templates %}<tr><td>{{ template.name }}</td><td>{{ template.trigger_description }}</td><td><strong>{{ {'automatic':'automatisch','manual':'manuell','disabled':'deaktiviert'}[template.delivery_mode] }}</strong></td></tr>{% endfor %}</tbody></table></div></details>
   {% for message in messages %}
     <article class="card mb-3">
-      <div class="card-header">{{ message.kind }} · {{ message.created_at.strftime('%d.%m.%Y %H:%M') }} · {{ {'automatic':'automatisch','manual':'manuell'}[message.delivery_mode] if message.delivery_mode in ['automatic','manual'] else message.delivery_mode }} · {% if message.sent_at %}<span class="text-success">versendet {{ message.sent_at.strftime('%d.%m.%Y %H:%M') }}</span>{% elif message.attempted_at %}<span class="text-warning">Versand über {{ message.attempted_via }} begonnen; Status beim Versanddienst prüfen.</span>{% elif message.last_error %}<span class="text-danger">Fehler: {{ message.last_error }}</span>{% else %}<span class="text-muted">ausstehend</span>{% endif %}</div>
-      <div class="card-body"><h2 class="h5">{{ message.subject }}</h2><p class="small text-muted">An: {{ message.recipient_email or 'Adresse aus Personendatensatz' }}</p><pre class="text-wrap">{{ message.body }}</pre>{% if not message.sent_at and not message.attempted_at and message.delivery_mode != 'disabled' %}<form method="post" action="/admin/outbox/{{ message.id }}/senden"><button class="btn btn-primary" {% if not smtp_configuration or not smtp_configuration.enabled %}disabled{% endif %}>Jetzt versenden</button></form>{% endif %}</div>
+      <div class="card-header">#{{ message.id }} · {{ message.kind }} · {{ message.created_at.strftime('%d.%m.%Y %H:%M') }} · {{ {'automatic':'automatisch','manual':'manuell'}[message.delivery_mode] if message.delivery_mode in ['automatic','manual'] else message.delivery_mode }} · {% if message.sent_at %}<span class="text-success">versendet {{ message.sent_at.strftime('%d.%m.%Y %H:%M') }}</span>{% elif message.attempted_at %}<span class="text-warning">Versuch über {{ message.attempted_via }} um {{ message.attempted_at.isoformat() }}. Status beim Versanddienst prüfen.</span>{% elif message.last_error %}<span class="text-danger">Fehler: {{ message.last_error }}</span>{% else %}<span class="text-muted">ausstehend</span>{% endif %}</div>
+      <div class="card-body"><h2 class="h5">{{ message.subject }}</h2><p class="small text-muted">An: {{ message.recipient_email or 'Adresse aus Personendatensatz' }}</p><pre class="text-wrap">{{ message.body }}</pre>{% if not message.sent_at and not message.attempted_at and message.delivery_mode != 'disabled' %}<form method="post" action="/admin/outbox/{{ message.id }}/senden"><input type="hidden" name="transport" value="{{ transport }}"><button class="btn btn-primary" {% if not transport_ready %}disabled{% endif %}>Jetzt versenden</button></form>{% endif %}</div>
     </article>
   {% else %}
     <p>Noch keine Nachrichten vorhanden.</p>

@@ -84,7 +84,9 @@ def mail_diagnostics(settings: Settings | None = None) -> dict[str, object]:
     }
 
 
-def build_mail_service(settings: Settings | None = None) -> MailService:
+def build_mail_service(
+    settings: Settings | None = None, *, max_graph_attempts: int = 3
+) -> MailService:
     settings = settings or get_settings()
     if not settings.mail_from_address:
         raise MailConfigurationError("MAIL_FROM_ADDRESS is not configured.")
@@ -122,7 +124,9 @@ def build_mail_service(settings: Settings | None = None) -> MailService:
             )
         else:
             token_provider = ManagedIdentityGraphTokenProvider()
-        provider = MicrosoftGraphMailProvider(token_provider)
+        provider = MicrosoftGraphMailProvider(
+            token_provider, max_attempts=max_graph_attempts
+        )
     else:  # pragma: no cover - Settings rejects unsupported providers.
         raise MailConfigurationError("Unsupported mail provider.")
     return MailService(provider, sender=sender, default_reply_to=reply_to)
@@ -131,3 +135,12 @@ def build_mail_service(settings: Settings | None = None) -> MailService:
 @lru_cache
 def get_mail_service() -> MailService:
     return build_mail_service()
+
+
+@lru_cache
+def get_outbox_graph_service() -> MailService:
+    settings = get_settings()
+    if settings.mail_provider != "graph" or settings.m365_auth_mode != "client_secret":
+        raise MailConfigurationError("Graph ist für die Outbox nicht verfügbar.")
+    # A sendMail request might be accepted before its response is lost.
+    return build_mail_service(settings, max_graph_attempts=1)
