@@ -178,3 +178,19 @@ def test_rejected_graph_delivery_can_be_retried_explicitly(tmp_path, graph):
         send_outbox_message(db, message)
         assert message.sent_at
         assert len(requests) == 2
+
+
+def test_invalid_queued_message_remains_visible_without_blocking_batch(tmp_path, graph):
+    requests, _ = graph
+    with build_mail_database(tmp_path)() as db:
+        message = add_message(db)
+        message.delivery_mode = "automatic"
+        message.body = ""
+        set_outbox_transport(db, "graph")
+        db.commit()
+        with pytest.raises(MailDeliveryError):
+            send_outbox_message(db, message, automatic_only=True)
+        assert message.last_error == "invalid_message"
+        assert message.attempted_at is None
+        assert not next_outbox_batch(db)
+        assert not requests

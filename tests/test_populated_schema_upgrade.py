@@ -61,7 +61,8 @@ def test_upgrade_preserves_existing_registration(tmp_path):
     with engine.begin() as conn:
         conn.execute(text("""
                 INSERT INTO outbox_messages
-                (id, volunteer_id, kind, subject, body, recipient_email, delivery_mode, created_at)
+                (id, volunteer_id, kind, subject, body,
+                 recipient_email, delivery_mode, created_at)
                 VALUES (55, 22, 'email_verification', 'Fixture', 'Fixture',
                         'fixture@example.invalid', 'automatic', CURRENT_TIMESTAMP)
                 """))
@@ -76,7 +77,8 @@ def test_upgrade_preserves_existing_registration(tmp_path):
                 == "smtp"
             )
             waiting = conn.execute(text("""
-                    SELECT delivery_mode, attempted_at, attempted_via, sent_at, last_error
+                    SELECT delivery_mode, attempted_at, attempted_via,
+                           sent_at, last_error
                     FROM outbox_messages WHERE id = 55
                     """)).one()
             assert tuple(waiting) == ("automatic", None, None, None, None)

@@ -54,7 +54,13 @@ def transport_available(db: Session, transport: str) -> bool:
             and bool(status["configured"])
         )
     smtp = get_smtp_configuration(db)
-    return bool(transport == "smtp" and smtp and smtp.enabled)
+    return bool(
+        transport == "smtp"
+        and smtp
+        and smtp.enabled
+        and not (smtp.use_ssl and smtp.use_starttls)
+        and (not smtp.username or smtp_password_configured())
+    )
 
 
 def set_outbox_transport(db: Session, transport: str) -> None:
@@ -96,6 +102,23 @@ def _reserve_delivery(
     db.commit()
 
 
+def _record_invalid_message(
+    db: Session, message_id: int, transport: str, code: str
+) -> None:
+    db.execute(
+        update(OutboxMessage)
+        .where(
+            OutboxMessage.id == message_id,
+            _transport_query() == transport,
+            OutboxMessage.sent_at.is_(None),
+            OutboxMessage.attempted_at.is_(None),
+            OutboxMessage.delivery_mode.in_([MANUAL, AUTOMATIC]),
+        )
+        .values(last_error=code)
+    )
+    db.commit()
+
+
 def _send_smtp(
     db: Session, message: OutboxMessage, recipient: str, *, automatic_only: bool
 ) -> None:
@@ -113,11 +136,15 @@ def _send_smtp(
             "SMTP_PASSWORD ist nicht als Environment-Secret gesetzt."
         )
 
-    email = EmailMessage()
-    email["From"] = f"{configuration.from_name} <{configuration.from_email}>"
-    email["To"] = recipient
-    email["Subject"] = message.subject
-    email.set_content(message.body)
+    try:
+        email = EmailMessage()
+        email["From"] = f"{configuration.from_name} <{configuration.from_email}>"
+        email["To"] = recipient
+        email["Subject"] = message.subject
+        email.set_content(message.body)
+    except ValueError as exc:
+        _record_invalid_message(db, message.id, "smtp", "invalid_message")
+        raise MailDeliveryError("Ungültige E-Mail-Daten.") from exc
 
     smtp_class = smtplib.SMTP_SSL if configuration.use_ssl else smtplib.SMTP
     _reserve_delivery(db, message.id, "smtp", automatic_only=automatic_only)
@@ -158,10 +185,11 @@ def _send_graph(
             subject=message.subject,
             text_body=message.body,
         )
-    except (ValueError, MailConfigurationError) as exc:
-        raise MailDeliveryError(
-            "Graph-Konfiguration oder E-Mail-Daten ungültig."
-        ) from exc
+    except MailConfigurationError as exc:
+        raise MailDeliveryError("Ungültige Graph-Konfiguration.") from exc
+    except ValueError as exc:
+        _record_invalid_message(db, message.id, "graph", "invalid_message")
+        raise MailDeliveryError("Ungültige E-Mail-Daten.") from exc
 
     _reserve_delivery(db, message.id, "graph", automatic_only=automatic_only)
     try:
@@ -202,17 +230,7 @@ def send_outbox_message(
     try:
         recipient = validate_email_address(recipient or "")
     except EmailAddressError as exc:
-        db.execute(
-            update(OutboxMessage)
-            .where(
-                OutboxMessage.id == message.id,
-                OutboxMessage.sent_at.is_(None),
-                OutboxMessage.attempted_at.is_(None),
-                OutboxMessage.delivery_mode.in_([MANUAL, AUTOMATIC]),
-            )
-            .values(last_error="invalid_recipient")
-        )
-        db.commit()
+        _record_invalid_message(db, message.id, transport, "invalid_recipient")
         raise MailDeliveryError("Ungültige Empfängeradresse.") from exc
     if transport == "graph":
         _send_graph(db, message, recipient, automatic_only=automatic_only)
