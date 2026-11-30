@@ -610,7 +610,7 @@ Architecture rationale is recorded in [DECISIONS.md](DECISIONS.md). [DEMO.md](DE
 - Use HTTPS for OIDC and all public deployments.
 - Restrict Microsoft 365 application mail access at Exchange Online level and prove the negative mailbox test.
 - Keep SQLite on local storage and at one replica.
-- Treat public registration edit links and QR links as bearer-style secrets.
+- Treat public registration edit links and QR links as bearer-style secrets. The packaged web entrypoint disables Uvicorn access logs because request targets can contain those tokens. Application and error logs remain available. If you start Uvicorn directly, use `--no-access-log` or redact sensitive paths before storage. Apply the same redaction at your ingress and to any upstream telemetry.
 - Review reverse-proxy headers, request-size limits, TLS, backups, restore tests, and update procedures before production use.
 - Existing POST forms rely on same-site authentication boundaries; dedicated CSRF tokens remain a recommended hardening milestone for broader Internet deployments.
 
