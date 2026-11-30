@@ -14,6 +14,14 @@ Generic OIDC sessions are server-side but currently process-local. OIDC
 deployments therefore run one application replica until a shared session store
 is introduced.
 
+## Form submissions require the same origin
+
+The application checks the origin of state-changing HTTP requests before routing.
+It accepts same-origin browser Fetch Metadata or, when that header is absent,
+a matching Origin or Referer against the external APP_BASE_URL. Browser form
+protection is applied in the application for both EasyAuth and generic OIDC.
+Callback navigation and existing token-bearing email links use GET.
+
 ## PostgreSQL is the shared Azure database
 
 Azure deployments use PostgreSQL Flexible Server through `DATABASE_URL` and
@@ -86,5 +94,3 @@ after strict active-content and external-resource validation.
   after operational validation.
 - Replace the process-local OIDC session store before horizontal scaling.
 - Add finer-grained Entra groups and automated data retention.
-- Add dedicated CSRF tokens if the app is exposed without the Easy Auth
-  same-site authentication boundary.

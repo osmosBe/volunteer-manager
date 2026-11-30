@@ -62,6 +62,28 @@ def create_database_engine(database_url: str | None = None) -> Engine:
     return created_engine
 
 
+def reserve_sqlite_writer(db: Session) -> None:
+    """Reserve SQLite's writer before a read/decide/write operation.
+
+    SQLite ignores FOR UPDATE, and its driver's legacy transaction mode does
+    not start a transaction for SELECT. Existing writes already hold the lock.
+    """
+    connection = db.connection()
+    if connection.dialect.name == "sqlite":
+        if not connection.connection.driver_connection.in_transaction:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+
+
+def lock_for_update(db: Session, instance: object) -> None:
+    """Acquire the parent lock before reading its current related rows."""
+    reserve_sqlite_writer(db)
+    # A joined eager load in the locking statement can see an earlier snapshot
+    # of children while PostgreSQL is waiting for the parent row.
+    # Serialize writers while allowing PostgreSQL to check referencing keys.
+    db.refresh(instance, attribute_names=["id"], with_for_update={"key_share": True})
+    db.expire(instance)
+
+
 def get_engine() -> Engine:
     global _engine, _engine_url
 

@@ -33,6 +33,8 @@ def test_healthz_remains_public(monkeypatch) -> None:
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok", "version": "0.1.0"}
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["content-security-policy"] == "frame-ancestors 'self'"
 
 
 def test_landing_page_is_public(monkeypatch, tmp_path) -> None:

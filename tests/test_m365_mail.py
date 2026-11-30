@@ -310,7 +310,7 @@ def test_admin_mail_routes_require_admin_or_manager_permission(monkeypatch):
     monkeypatch.setenv("AUTH_MODE", "easyauth")
     get_settings.cache_clear()
     try:
-        client = TestClient(app)
+        client = TestClient(app, headers={"Sec-Fetch-Site": "same-origin"})
         assert client.get("/admin/mail").status_code == 401
         assert (
             client.post(
@@ -398,7 +398,7 @@ def test_admin_test_mail_sends_and_writes_minimal_audit(monkeypatch, tmp_path):
     monkeypatch.setenv("ENVIRONMENT", "test")
     get_settings.cache_clear()
     try:
-        response = TestClient(app).post(
+        response = TestClient(app, headers={"Sec-Fetch-Site": "same-origin"}).post(
             "/admin/mail/test", data={"recipient": "explicit@example.org"}
         )
         assert response.status_code == 200

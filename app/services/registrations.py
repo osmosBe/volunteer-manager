@@ -16,6 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.config.settings import get_settings
+from app.database.session import lock_for_update, reserve_sqlite_writer
 from app.models import (
     AgeGroup,
     AssignmentSource,
@@ -164,6 +165,9 @@ def _selected_shifts(db: Session, event: Event, shift_ids: list[int]) -> list[Sh
         db.scalars(
             select(Shift)
             .where(Shift.event_id == event.id, Shift.id.in_(unique_ids))
+            .order_by(Shift.id)
+            .with_for_update(of=Shift)
+            .execution_options(populate_existing=True)
             .options(joinedload(Shift.role))
         )
     )
@@ -278,6 +282,7 @@ def create_registration(
         if not value.strip():
             raise RegistrationError(message, field_name)
 
+    reserve_sqlite_writer(db)
     _validate_event_is_open(event)
     shifts = _selected_shifts(db, event, shift_ids)
     age_group = validate_participant_age(event, shifts, data.birth_date)
@@ -377,6 +382,7 @@ def update_registration(
         if not value.strip():
             raise RegistrationError(message, field_name)
 
+    lock_for_update(db, volunteer)
     event = db.get(Event, volunteer.event_id)
     if event is None:
         raise RegistrationError("Die Veranstaltung wurde nicht gefunden.")

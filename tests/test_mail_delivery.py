@@ -98,7 +98,7 @@ def test_smtp_configuration_is_admin_managed_without_password_field(
 
     app.dependency_overrides[get_db] = override_get_db
     try:
-        response = TestClient(app).post(
+        response = TestClient(app, headers={"Sec-Fetch-Site": "same-origin"}).post(
             "/admin/einstellungen/smtp",
             data={
                 "host": "smtp.example.org",
@@ -192,7 +192,7 @@ def test_admin_can_edit_template_and_disable_an_outbox_flow(tmp_path):
 
     app.dependency_overrides[get_db] = override_get_db
     try:
-        client = TestClient(app)
+        client = TestClient(app, headers={"Sec-Fetch-Site": "same-origin"})
         page = client.get("/admin/einstellungen/mail-templates")
         assert page.status_code == 200
         assert "Mailvorlagen" in page.text

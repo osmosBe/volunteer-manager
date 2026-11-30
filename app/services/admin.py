@@ -3,9 +3,10 @@
 import json
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from app.database.session import lock_for_update
 from app.models import (
     AssignmentSource,
     AssignmentStatus,
@@ -17,19 +18,19 @@ from app.models import (
     VolunteerStatus,
 )
 from app.models.core import utcnow
-from app.services.mail_templates import queue_templated_mail
+from app.services.mail_templates import DISABLED, queue_templated_mail
 
 
 class AdminWorkflowError(ValueError):
     pass
 
 
-ACTIVE_ASSIGNMENT_STATUSES = {
-    AssignmentStatus.pending,
+OCCUPIED_STATUSES = {
     AssignmentStatus.confirmed,
     AssignmentStatus.checked_in,
     AssignmentStatus.attended,
 }
+ACTIVE_ASSIGNMENT_STATUSES = OCCUPIED_STATUSES | {AssignmentStatus.pending}
 
 
 def record_audit(
@@ -53,9 +54,38 @@ def record_audit(
     return entry
 
 
+def _shift_is_full(db: Session, shift: Shift) -> bool:
+    occupied = db.scalar(
+        select(func.count(ShiftAssignment.id)).where(
+            ShiftAssignment.shift_id == shift.id,
+            ShiftAssignment.assignment_status.in_(OCCUPIED_STATUSES),
+        )
+    )
+    return occupied >= shift.needed_count
+
+
 def change_assignment_status(
     db: Session, assignment: ShiftAssignment, new_status: AssignmentStatus
 ) -> ShiftAssignment:
+    shift = assignment.shift
+    lock_for_update(db, shift)
+    lock_for_update(db, assignment)
+    if (
+        new_status == AssignmentStatus.confirmed
+        and assignment.assignment_status not in OCCUPIED_STATUSES
+        and _shift_is_full(db, shift)
+    ):
+        raise AdminWorkflowError(
+            "Die Schicht ist voll. Bitte auf Warteliste setzen oder Kapazität erhöhen."
+        )
+    _set_assignment_status(db, assignment, new_status)
+    db.commit()
+    return assignment
+
+
+def _set_assignment_status(
+    db: Session, assignment: ShiftAssignment, new_status: AssignmentStatus
+) -> None:
     old_status = assignment.assignment_status
     if new_status == AssignmentStatus.checked_in:
         raise AdminWorkflowError("Check-in muss über den Check-in-Modus erfolgen.")
@@ -72,8 +102,6 @@ def change_assignment_status(
         entity_id=assignment.id,
         changes={"from": old_status.value, "to": new_status.value},
     )
-    db.commit()
-    return assignment
 
 
 def assign_volunteer(
@@ -84,6 +112,8 @@ def assign_volunteer(
     status: AssignmentStatus = AssignmentStatus.confirmed,
     override_conflict: bool = False,
 ) -> ShiftAssignment:
+    lock_for_update(db, volunteer)
+    lock_for_update(db, shift)
     if volunteer.event_id != shift.event_id:
         raise AdminWorkflowError(
             "Person und Schicht gehören nicht zur selben Veranstaltung."
@@ -109,16 +139,7 @@ def assign_volunteer(
             f"Zeitkonflikt mit {names}. Für das Übersteuern ist eine "
             "zweite Bestätigung nötig."
         )
-    occupied = sum(
-        item.assignment_status
-        in {
-            AssignmentStatus.confirmed,
-            AssignmentStatus.checked_in,
-            AssignmentStatus.attended,
-        }
-        for item in shift.assignments
-    )
-    if status == AssignmentStatus.confirmed and occupied >= shift.needed_count:
+    if status == AssignmentStatus.confirmed and _shift_is_full(db, shift):
         raise AdminWorkflowError(
             "Die Schicht ist voll. Bitte auf Warteliste setzen oder Kapazität erhöhen."
         )
@@ -147,16 +168,8 @@ def assign_volunteer(
 
 
 def promote_first_waitlisted(db: Session, shift: Shift) -> ShiftAssignment:
-    occupied = sum(
-        item.assignment_status
-        in {
-            AssignmentStatus.confirmed,
-            AssignmentStatus.checked_in,
-            AssignmentStatus.attended,
-        }
-        for item in shift.assignments
-    )
-    if occupied >= shift.needed_count:
+    lock_for_update(db, shift)
+    if _shift_is_full(db, shift):
         raise AdminWorkflowError("Die Schicht hat derzeit keinen freien Platz.")
     assignment = db.scalar(
         select(ShiftAssignment)
@@ -165,10 +178,13 @@ def promote_first_waitlisted(db: Session, shift: Shift) -> ShiftAssignment:
             ShiftAssignment.assignment_status == AssignmentStatus.waitlisted,
         )
         .order_by(ShiftAssignment.registered_at, ShiftAssignment.id)
+        .limit(1)
+        .with_for_update(of=ShiftAssignment)
+        .execution_options(populate_existing=True)
     )
     if assignment is None:
         raise AdminWorkflowError("Für diese Schicht gibt es keine Warteliste.")
-    change_assignment_status(db, assignment, AssignmentStatus.confirmed)
+    _set_assignment_status(db, assignment, AssignmentStatus.confirmed)
     queue_templated_mail(
         db,
         assignment.volunteer,
@@ -216,7 +232,21 @@ def reject_volunteer(
 
 def anonymize_volunteer(db: Session, volunteer: Volunteer) -> Volunteer:
     """Irreversibly remove personal data while preserving deployment statistics."""
+    # Mail snapshots have their own copies of addresses, names and bearer links.
+    # Include older anonymized records when an operator repeats this action.
+    db.execute(
+        update(OutboxMessage)
+        .where(OutboxMessage.volunteer_id == volunteer.id)
+        .values(
+            recipient_email=None,
+            subject="Anonymisiert",
+            body="",
+            last_error=None,
+            delivery_mode=DISABLED,
+        )
+    )
     if volunteer.anonymized_at is not None:
+        db.commit()
         return volunteer
     marker = f"anonym-{volunteer.id}@example.invalid"
     volunteer.first_name = "Anonymisiert"

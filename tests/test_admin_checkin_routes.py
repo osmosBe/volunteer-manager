@@ -91,7 +91,7 @@ def test_admin_checkin_and_material_return_smoke_flow(tmp_path):
 
     app.dependency_overrides[get_db] = override_get_db
     try:
-        client = TestClient(app)
+        client = TestClient(app, headers={"Sec-Fetch-Site": "same-origin"})
         page = client.get("/admin/check-in")
         assert page.status_code == 200
         assert "Demo Checkin" in page.text
