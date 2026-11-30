@@ -1,4 +1,5 @@
 import smtplib
+import ssl
 
 import pytest
 from fastapi.testclient import TestClient
@@ -41,8 +42,9 @@ class FakeSMTP:
     def __exit__(self, exc_type, exc, traceback):
         return False
 
-    def starttls(self):
-        return None
+    def starttls(self, *, context):
+        assert context.verify_mode == ssl.CERT_REQUIRED
+        assert context.check_hostname
 
     def login(self, username, password):
         assert username == "mailer"
@@ -123,26 +125,48 @@ def test_smtp_configuration_is_admin_managed_without_password_field(
         get_settings.cache_clear()
 
 
-def test_outbox_delivery_uses_environment_password(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    ("mode", "port"), [("starttls", 587), ("smtps", 465), ("plain", 25)]
+)
+def test_outbox_delivery_uses_configured_smtp_mode_and_password(
+    monkeypatch, tmp_path, mode, port
+):
     Session = build_mail_database(tmp_path)
     monkeypatch.setenv("SMTP_PASSWORD", "secret")
     get_settings.cache_clear()
-    monkeypatch.setattr("app.services.mail_delivery.smtplib.SMTP", FakeSMTP)
+    tls_modes = []
+
+    class Relay(FakeSMTP):
+        def starttls(self, *, context):
+            super().starttls(context=context)
+            tls_modes.append("starttls")
+
+    class TLSRelay(Relay):
+        def __init__(self, host, port, timeout, *, context):
+            super().__init__(host, port, timeout)
+            assert context.verify_mode == ssl.CERT_REQUIRED
+            assert context.check_hostname
+            tls_modes.append("smtps")
+
+    monkeypatch.setattr(smtplib, "SMTP", Relay)
+    monkeypatch.setattr(smtplib, "SMTP_SSL", TLSRelay)
     FakeSMTP.sent_messages.clear()
     with Session() as db:
         db.add(
             SMTPConfiguration(
                 host="smtp.example.org",
-                port=587,
+                port=port,
                 username="mailer",
                 from_email="volunteer@example.org",
                 from_name="Volunteer Team",
-                use_starttls=True,
+                use_starttls=mode == "starttls",
+                use_ssl=mode == "smtps",
                 enabled=True,
             )
         )
         message = add_message(db)
         send_outbox_message(db, message)
+        assert tls_modes == ([] if mode == "plain" else [mode])
         assert message.sent_at is not None
         assert len(FakeSMTP.sent_messages) == 1
         assert FakeSMTP.sent_messages[0]["To"] == "recipient@example.org"
