@@ -46,8 +46,9 @@ def test_upgrade_preserves_existing_registration(tmp_path):
         conn.execute(
             text(
                 """INSERT INTO shifts
-                   (id, event_id, title, starts_at, ends_at, needed_count, min_age_group,
-                    allows_minors, requires_birth_date, requires_police_export,
+                   (id, event_id, title, starts_at, ends_at, needed_count,
+                    min_age_group, allows_minors, requires_birth_date,
+                    requires_police_export,
                     created_at, updated_at)
                    VALUES (33, 11, 'Fixture shift', '2026-07-01 09:00:00',
                            '2026-07-01 10:00:00', 2, 'adult', FALSE, FALSE, FALSE,
