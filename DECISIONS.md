@@ -40,15 +40,18 @@ different person's data.
 
 ## Messages use a persistent outbox
 
-Application workflows create messages in the outbox according to administrable
-mail templates and delivery modes. SMTP delivery is explicit and failure-tolerant;
-the SMTP password remains an environment/Azure secret rather than database data.
+Application workflows queue messages according to the template's current delivery
+mode. SQLite and PostgreSQL persist the selected outbox transport. SMTP is the
+upgrade default and keeps its database configuration and environment password.
+Administrators can switch to configured Microsoft Graph. Selection only changes
+subsequent submissions. Graph outbox delivery delegates to MailService with a
+single submission attempt. Console remains available for local diagnostic mail.
 
-New transactional delivery code uses the provider-neutral `MailService` boundary
-with `console` and Microsoft Graph providers. Graph uses app-only authentication
-and the configured shared mailbox; business routes must never call Graph
-directly. The existing SMTP/outbox workflow remains isolated until a later
-workflow migration, and this foundation deliberately adds no queue worker.
+The outbox reserves each eligible message before submission and marks it sent
+only after transport acceptance. Ambiguous submissions stay reserved for
+reconciliation with the transport's records. An administrator can explicitly
+process a displayed batch of up to 25 pending automatic messages. Deployment
+and application startup only prepare the schema and the transport selection.
 
 For Microsoft 365, Exchange Online Application RBAC is the authorization source
 of truth. A scoped `Application Mail.Send` role replaces—not supplements—an
@@ -82,7 +85,6 @@ after strict active-content and external-resource validation.
 - Replace PostgreSQL password authentication with managed identity/Entra auth
   after operational validation.
 - Replace the process-local OIDC session store before horizontal scaling.
-- Insert the persistent outbox between business workflows and `MailService`.
 - Add finer-grained Entra groups and automated data retention.
 - Add dedicated CSRF tokens if the app is exposed without the Easy Auth
   same-site authentication boundary.

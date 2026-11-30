@@ -534,6 +534,16 @@ class OutboxMessage(Base):
     )
 
 
+class OutboxSettings(Base):
+    __tablename__ = "outbox_settings"
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_outbox_settings_singleton"),
+        CheckConstraint("transport IN ('smtp', 'graph')", name="ck_outbox_transport"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    transport: Mapped[str] = mapped_column(String(20), nullable=False)
+
+
 class SMTPConfiguration(TimestampMixin, Base):
     __tablename__ = "smtp_configurations"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

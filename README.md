@@ -52,7 +52,7 @@ That separation keeps the same application image usable in Azure Container Apps,
 - SQLite is supported only for one application replica on a local disk.
 - Generic OIDC login sessions are server-side but currently process-local; use one application replica until a shared session store is implemented.
 - The `police` permission exists as a reserved placeholder and currently grants no routes.
-- The provider-neutral Graph mail foundation and the existing SMTP/outbox workflow coexist. Existing workflows have not all been migrated to `MailService` yet.
+- Administrators choose SMTP or Microsoft Graph under **Outbox**. Existing installations retain SMTP. Graph requires the configured shared mailbox and client-secret credentials. Console is available for local test mail.
 - No local username/password database, bundled identity provider, Redis, Celery, or newsletter system is included.
 
 ## Features
@@ -80,11 +80,29 @@ That separation keeps the same application image usable in Azure Container Apps,
 - Database-backed role, group, and email permission mappings
 - Audited permission and configuration changes
 - Configurable database-backed logo/branding
-- Mail templates, legacy SMTP/outbox administration, and provider-neutral test mail
+- Mail templates, controlled outbox batches, and provider-neutral test mail
 - Safe liveness, readiness, database, authentication, and mail diagnostics
 - PostgreSQL and SQLite schema management through the same Alembic history
 
 Demo data is fictional, uses only `example.invalid` addresses, and is never enabled by default outside the development deployment. Set `DEMO_MODE=true` to show a prominent warning on every HTML page. This visual mode is deliberately independent from `SEED_DEMO_DATA`: the former labels an environment, while the latter changes database contents.
+
+### Outbox operation
+
+Registration queues `email_verification`; a change of address queues
+`email_changed_verification`. Both default to automatic. Registration updates
+and cancellations default to manual. Rejections and waitlist promotions default
+to automatic. Administrators can adjust the mode under **Mailflow & Vorlagen**.
+A disabled template creates no new outbox entry. Briefing creation and
+confirmation currently record application state without queuing a notification.
+
+New workflow events still trigger eligible automatic messages for that person.
+For an existing backlog, open **Outbox** and explicitly submit the displayed
+batch (up to 25 automatic entries). Saving a transport or deploying an upgrade
+does not start the batch. Manual messages use the individual send button.
+Both paths use the displayed transport and show its acceptance time. For a
+reported rejection, check the configuration and retry the individual entry.
+For an interrupted submission, check the transport records before taking
+further action. Such entries stay locked against repeated submission.
 
 ## Architecture
 
