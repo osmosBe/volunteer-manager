@@ -16,8 +16,36 @@ env:
   IMAGE_NAME: volunteer-manager
   DEPLOY_SHA: ${{ inputs.deploy_sha }}
 
+# Acquire the lock before checking the head: CI jobs can finish out of order.
+concurrency:
+  group: azure-volunteer-manager-dev
+  queue: max
+
 jobs:
+  current-revision:
+    name: Check tested SHA against dev
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      deploy: ${{ steps.head.outputs.deploy }}
+    steps:
+      - name: Check current branch head
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq .object.sha)
+          if [[ "$current" == "$DEPLOY_SHA" ]]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Superseded DEV revision $DEPLOY_SHA (current: $current)."
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          fi
+
   build-and-deploy:
+    needs: current-revision
+    if: needs.current-revision.outputs.deploy == 'true'
     name: Build, migrate and deploy DEV
     runs-on: ubuntu-latest
     environment: development
