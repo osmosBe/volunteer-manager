@@ -3,12 +3,14 @@
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.database.session import reserve_sqlite_writer
 from app.models import (
     AssignmentStatus,
     CheckIn,
     CheckInMaterial,
     Shift,
     ShiftAssignment,
+    TeamMaterial,
 )
 from app.models.core import utcnow
 
@@ -33,6 +35,8 @@ def check_in_assignment(
     other: str | None,
     material_ids: list[int] | None = None,
 ) -> CheckIn:
+    reserve_sqlite_writer(db)
+    db.refresh(assignment, with_for_update={"of": ShiftAssignment})
     if assignment.assignment_status not in {
         AssignmentStatus.confirmed,
         AssignmentStatus.checked_in,
@@ -46,12 +50,20 @@ def check_in_assignment(
     checkin.other_issued = other
     db.add(checkin)
     selected_ids = set(material_ids or [])
-    team = assignment.shift.role.team if assignment.shift.role else None
-    available_materials = {
-        material.id: material
-        for material in (team.materials if team else [])
-        if material.is_active
-    }
+    available_materials = {}
+    if selected_ids and assignment.shift.role:
+        materials = db.scalars(
+            select(TeamMaterial)
+            .where(
+                TeamMaterial.team_id == assignment.shift.role.team_id,
+                TeamMaterial.id.in_(selected_ids),
+                TeamMaterial.is_active.is_(True),
+            )
+            .order_by(TeamMaterial.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        available_materials = {material.id: material for material in materials}
     if selected_ids - available_materials.keys():
         raise CheckInError(
             "Mindestens ein Material gehört nicht zum Arbeitsbereich dieser Schicht."
@@ -92,6 +104,8 @@ def check_out_assignment(
     *,
     goodiebag_received: bool = False,
 ) -> CheckIn:
+    reserve_sqlite_writer(db)
+    db.refresh(assignment, with_for_update={"of": ShiftAssignment})
     if assignment.checkin is None or assignment.checkin.checked_in_at is None:
         raise CheckInError("Diese Zuteilung wurde noch nicht eingecheckt.")
     if goodiebag_received and not goodiebag_is_offered(assignment.shift):

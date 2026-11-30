@@ -65,6 +65,8 @@ jobs:
           alembic current
       - name: Verify PostgreSQL model semantics
         run: pytest tests/test_postgres_migrations.py
+      - name: Verify concurrent registrations and check-ins on PostgreSQL
+        run: pytest tests/test_concurrent_bookings.py
 
   infrastructure:
     name: Infrastructure and bootstrap validation
