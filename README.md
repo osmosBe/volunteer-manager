@@ -101,8 +101,31 @@ batch (up to 25 automatic entries). Saving a transport or deploying an upgrade
 does not start the batch. Manual messages use the individual send button.
 Both paths use the displayed transport and show its acceptance time. For a
 reported rejection, check the configuration and retry the individual entry.
-For an interrupted submission, check the transport records before taking
-further action. Such entries stay locked against repeated submission.
+#### Reconcile an interrupted submission
+
+1. Open **Outbox**, note the entry ID, transport and attempt time. Confirm the
+   request has finished or that its process has stopped. Leave the row reserved
+   while an attempt is running or its outcome is uncertain.
+2. Check the original transport privately. For SMTP, correlate submission and
+   the relay queue record by sender, recipient and attempt time. For Graph,
+   consult Exchange message trace and the sending mailbox's Sent Items.
+   A timeout or an empty search does not establish rejection.
+3. Record the provider evidence in the restricted operations log. Keep message
+   bodies, recipient addresses and verification links out of GitHub.
+4. An operator with database access can reconcile **one** confirmed outcome
+   using a transaction. Match the row's `id`, original `attempted_via` and
+   exact stored `attempted_at`, and require `sent_at IS NULL`. Commit only
+   when exactly one row matches.
+   - Confirmed acceptance: set `sent_at` to the verified transport acceptance
+     time and clear `last_error`. Preserve the attempt fields.
+   - Confirmed non-acceptance: clear `attempted_at` and `attempted_via`,
+     set `last_error = 'provider_rejection_confirmed'` and keep `sent_at`
+     empty. This excludes the row from automatic batches. After checking the
+     selected transport and recipient, use the individual send button.
+   - Unresolved: leave the database row reserved.
+
+Rows from before the reservation migration have no attempt timestamp. Consult
+the original transport records before retrying legacy entries with errors.
 
 ## Architecture
 
