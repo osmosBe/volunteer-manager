@@ -1,5 +1,6 @@
 import asyncio
 import json
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi import HTTPException, Request
@@ -120,6 +121,30 @@ def test_oidc_discovery_and_pkce_configuration(monkeypatch):
         "https://identity.example.org/issuer/.well-known/openid-configuration"
     )
     assert registered["client_kwargs"]["code_challenge_method"] == "S256"
+
+
+def test_authlib_builds_authorization_redirect_with_pkce(monkeypatch):
+    _configure_oidc(monkeypatch)
+    client = _oauth_client(get_settings())
+    endpoint = "https://identity.example.org/authorize"
+
+    async def local_metadata():
+        return {"authorization_endpoint": endpoint}
+
+    monkeypatch.setattr(client, "load_server_metadata", local_metadata)
+    monkeypatch.setattr("app.auth.oidc._oauth_client", lambda settings: client)
+    response = asyncio.run(begin_login(_request({})))
+    target = urlsplit(response.headers["location"])
+    params = parse_qs(target.query)
+
+    assert target.hostname == "identity.example.org"
+    assert target.path == "/authorize"
+    assert params["client_id"] == ["volunteer-manager"]
+    assert params["redirect_uri"] == ["https://volunteer.example.org/auth/callback"]
+    assert params["code_challenge_method"] == ["S256"]
+    assert len(params["code_challenge"][0]) == 43
+    assert params["state"][0]
+    assert params["nonce"][0]
 
 
 def test_oidc_login_uses_app_base_url_nonce_and_pkce(monkeypatch):
