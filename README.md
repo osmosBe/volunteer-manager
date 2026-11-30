@@ -618,7 +618,7 @@ Architecture rationale is recorded in [DECISIONS.md](DECISIONS.md). [DEMO.md](DE
 - Keep SQLite on local storage and at one replica.
 - Treat public registration edit links and QR links as bearer-style secrets.
 - Review reverse-proxy headers, request-size limits, TLS, backups, restore tests, and update procedures before production use.
-- Existing POST forms rely on same-site authentication boundaries; dedicated CSRF tokens remain a recommended hardening milestone for broader Internet deployments.
+- State-changing HTTP methods require a verified same origin. See [Browser and non-browser form submissions](#browser-and-non-browser-form-submissions) for reverse proxy and client requirements.
 
 ## License
 
