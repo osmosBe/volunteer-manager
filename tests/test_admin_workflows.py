@@ -1,11 +1,13 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
 from app.database.base import Base
-from app.database.session import create_database_engine
+from app.database.session import create_database_engine, get_db
+from app.main import app
 from app.models import (
     AgeGroup,
     AssignmentStatus,
@@ -168,6 +170,132 @@ def test_anonymization_removes_personal_data_but_keeps_assignments(db):
     assert volunteer.anonymized_at is not None
     assert db.get(ShiftAssignment, assignment.id) is not None
     assert db.scalar(select(AuditLog).where(AuditLog.action == "volunteer.anonymized"))
+
+
+@pytest.mark.parametrize("already_anonymized", [False, True])
+def test_anonymization_redacts_mail_snapshots(db, already_anonymized):
+    event, _ = build_shift(db)
+    selected = volunteer_for(db, event, 1)
+    other = volunteer_for(db, event, 2)
+    original_email = selected.email
+    if already_anonymized:
+        # Simulate mail copies retained by an earlier release.
+        anonymize_volunteer(db, selected)
+
+    for mode, sent, recipient in [
+        ("automatic", False, original_email),
+        ("manual", False, None),
+        ("automatic", True, original_email),
+    ]:
+        db.add(
+            OutboxMessage(
+                volunteer_id=selected.id,
+                kind="email_verification",
+                subject=f"Nachricht an {original_email}",
+                body="Fiktiver Bearbeitungslink /anmeldung/testreferenz",
+                recipient_email=recipient,
+                delivery_mode=mode,
+                sent_at=datetime.now(timezone.utc) if sent else None,
+                last_error=None if sent else f"Fehler für {original_email}",
+            )
+        )
+    untouched = OutboxMessage(
+        volunteer_id=other.id,
+        kind="briefing",
+        subject="Anderes Briefing",
+        body="Eigener Inhalt",
+        recipient_email=other.email,
+        delivery_mode="manual",
+    )
+    db.add(untouched)
+    db.commit()
+
+    records = select(OutboxMessage).where(OutboxMessage.volunteer_id == selected.id)
+    history = {m.id: (m.kind, m.created_at, m.sent_at) for m in db.scalars(records)}
+    assert len(history) == 3
+    anonymize_volunteer(db, selected)
+    db.expire_all()
+
+    redacted = db.scalars(records).all()
+    assert {m.id: (m.kind, m.created_at, m.sent_at) for m in redacted} == history
+    for message in redacted:
+        assert message.recipient_email is None
+        assert message.subject == "Anonymisiert"
+        assert message.body == ""
+        assert message.last_error is None
+        assert message.delivery_mode == "disabled"
+    assert untouched.recipient_email == other.email
+    assert untouched.subject == "Anderes Briefing"
+    assert untouched.body == "Eigener Inhalt"
+    assert untouched.delivery_mode == "manual"
+    audit = select(AuditLog).where(
+        AuditLog.action == "volunteer.anonymized",
+        AuditLog.entity_id == str(selected.id),
+    )
+    assert len(db.scalars(audit).all()) == 1
+
+
+def test_admin_anonymization_updates_contact_exports_and_printouts(db, monkeypatch):
+    event, shift = build_shift(db, capacity=2)
+    selected = volunteer_for(db, event, 1)
+    other = volunteer_for(db, event, 2)
+    selected.last_name = "Testperson-Auskunft"
+    other.last_name = "Kontrollperson"
+    selected.phone = "+430000000001"
+    for volunteer in (selected, other):
+        db.add(
+            ShiftAssignment(
+                volunteer=volunteer,
+                shift=shift,
+                assignment_status=AssignmentStatus.confirmed,
+            )
+        )
+    db.commit()
+
+    session_factory = sessionmaker(bind=db.get_bind())
+
+    def request_session():
+        with session_factory() as session:
+            yield session
+
+    monkeypatch.setitem(app.dependency_overrides, get_db, request_session)
+    detail_path = f"/admin/ehrenamtliche/{selected.id}"
+    contact_path = f"/admin/export/veranstaltungen/{event.id}/kontakte.csv"
+    print_path = f"/admin/veranstaltungen/{event.id}/druck"
+    event_outputs = [
+        contact_path,
+        f"/admin/export/veranstaltungen/{event.id}/schichten.csv",
+        f"{print_path}/schichtplan",
+        f"{print_path}/check-in",
+        f"{print_path}/qr-check-in",
+    ]
+    name, email, phone = selected.last_name, selected.email, selected.phone
+
+    with TestClient(app) as client:
+        for path in [detail_path, *event_outputs]:
+            before = client.get(path)
+            assert before.status_code == 200
+            assert name in before.text
+            if path in (detail_path, contact_path):
+                assert email in before.text
+                assert phone in before.text
+
+        result = client.post(
+            f"{detail_path}/anonymisieren",
+            data={"confirm": "ANONYMISIEREN"},
+            headers={"Sec-Fetch-Site": "same-origin"},
+            follow_redirects=False,
+        )
+        assert result.status_code == 303
+        assert result.headers["location"] == detail_path
+
+        for path in [detail_path, *event_outputs]:
+            after = client.get(path)
+            assert after.status_code == 200
+            for value in (name, email, phone):
+                assert value not in after.text
+            if path in event_outputs:
+                assert other.last_name in after.text
 
 
 def test_admin_assignment_requires_explicit_override_for_time_conflict(db):

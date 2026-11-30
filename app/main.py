@@ -24,6 +24,7 @@ from app.api.admin_legal import router as admin_legal_router
 from app.api.admin_mail import router as admin_mail_router
 from app.api.admin_permissions import router as admin_permissions_router
 from app.api.public import router as public_router
+from app.auth.csrf import require_same_origin
 from app.auth.navigation import remember_navigation_permissions
 from app.auth.oidc import begin_login, clear_login, complete_login, oidc_diagnostics
 from app.auth.permissions import (
@@ -132,14 +133,29 @@ app.add_middleware(
 )
 
 
+app.middleware("http")(require_same_origin)
+
+
 @app.middleware("http")
-async def expose_runtime_presentation(request: Request, call_next):
-    """Expose safe runtime presentation state to every HTML template."""
+async def apply_response_defaults(request: Request, call_next):
+    """Set template context and privacy defaults for browser responses."""
 
     settings = get_settings()
     request.state.app_name = settings.app_name
     request.state.demo_mode = settings.demo_mode
-    return await call_next(request)
+    response = await call_next(request)
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Content-Security-Policy", "frame-ancestors 'self'")
+    route = request.scope.get("route")
+    route_path = getattr(route, "path", request.url.path)
+    if (
+        route_path == "/admin"
+        or route_path.startswith(("/admin/", "/anmeldung/", "/auth/"))
+        or route_path.endswith("/anmeldung")
+    ):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
