@@ -246,11 +246,17 @@ def test_committed_reservation_prevents_duplicate_submission(tmp_path, monkeypat
         assert len(deliveries) == 1
 
 
-def test_uncertain_smtp_attempt_stays_reserved(tmp_path, monkeypatch):
+@pytest.mark.parametrize("quit_fails", [False, True])
+def test_uncertain_smtp_attempt_stays_reserved(tmp_path, monkeypatch, quit_fails):
     Session = build_mail_database(tmp_path)
     attempts = []
 
     class InterruptedSMTP(FakeSMTP):
+        def __exit__(self, exc_type, exc, traceback):
+            if quit_fails:
+                raise smtplib.SMTPResponseException(500, b"Unexpected QUIT response")
+            return False
+
         def send_message(self, email):
             attempts.append(email)
             raise smtplib.SMTPServerDisconnected("connection lost")
