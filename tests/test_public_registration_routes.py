@@ -138,9 +138,12 @@ def test_public_registration_and_cancellation_flow(tmp_path):
             follow_redirects=False,
         )
         assert response.status_code == 303
+        assert response.headers["cache-control"] == "no-store"
         confirmation_url = response.headers["location"]
         confirmation = client.get(confirmation_url)
         assert confirmation.status_code == 200
+        assert confirmation.headers["cache-control"] == "no-store"
+        assert confirmation.headers["referrer-policy"] == "no-referrer"
         assert "Infopoint" in confirmation.text
         assert "Bitte bestätige deine E-Mail-Adresse" in confirmation.text
         assert "/zuteilungen/1/qr.svg" in confirmation.text
@@ -149,6 +152,7 @@ def test_public_registration_and_cancellation_flow(tmp_path):
         )
         assert qr_response.status_code == 200
         assert qr_response.headers["content-type"].startswith("image/svg+xml")
+        assert qr_response.headers["cache-control"] == "no-store"
         assert b"alex@example.org" not in qr_response.content
         with Session() as db:
             verification_message = db.scalar(
