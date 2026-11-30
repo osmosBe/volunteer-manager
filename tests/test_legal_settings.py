@@ -52,7 +52,7 @@ def legal_app(monkeypatch, tmp_path):
         bootstrap_permissions(db)
         db.commit()
     try:
-        yield TestClient(app), Session
+        yield TestClient(app, headers={"Sec-Fetch-Site": "same-origin"}), Session
     finally:
         get_settings.cache_clear()
         reset_database_engine()
