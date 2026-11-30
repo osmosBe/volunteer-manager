@@ -24,6 +24,7 @@ from app.api.admin_legal import router as admin_legal_router
 from app.api.admin_mail import router as admin_mail_router
 from app.api.admin_permissions import router as admin_permissions_router
 from app.api.public import router as public_router
+from app.auth.csrf import require_same_origin
 from app.auth.navigation import remember_navigation_permissions
 from app.auth.oidc import begin_login, clear_login, complete_login, oidc_diagnostics
 from app.auth.permissions import (
@@ -130,6 +131,9 @@ app.add_middleware(
     https_only=settings.app_base_url.lower().startswith("https://"),
     max_age=8 * 60 * 60,
 )
+
+
+app.middleware("http")(require_same_origin)
 
 
 @app.middleware("http")

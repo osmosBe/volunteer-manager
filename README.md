@@ -278,6 +278,12 @@ Tokens exist only during callback processing and are never exposed to templates,
 
 Set `AUTH_MODE=easyauth`. Generic `OIDC_*` credentials are neither read nor required. Configure Entra authentication on the Container App and expose the appropriate App Roles/groups through EasyAuth. Existing login/logout routes remain `/auth/login` and `/auth/logout`.
 
+### Browser and non-browser form submissions
+
+For writes, the application requires same-origin browser metadata. Current browsers send this automatically. If a browser does not send Fetch Metadata, the application validates the request's Origin or Referer against the external `APP_BASE_URL` (scheme, hostname and port). Reverse proxies must preserve these headers. A missing or unverified origin returns HTTP 403 before form processing.
+
+A non-browser client that submits forms must send an `Origin` header equal to the configured external origin in addition to its normal authentication. Public registration forms and administrative forms use the same check. Read-only navigation, OIDC GET callbacks and health probes continue to work without these headers.
+
 ## Permission management
 
 The application database is the single source of truth for authorization. No YAML file is loaded or written at runtime.

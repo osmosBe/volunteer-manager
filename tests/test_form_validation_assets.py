@@ -29,7 +29,7 @@ def test_shared_form_validation_asset_has_accessible_error_behavior():
 
 
 def test_error_pages_offer_history_back_with_home_fallback():
-    client = TestClient(app)
+    client = TestClient(app, headers={"Sec-Fetch-Site": "same-origin"})
 
     response = client.get("/does-not-exist")
     navigation = client.get("/static/js/navigation.js")
@@ -57,7 +57,7 @@ def test_event_form_keeps_values_and_shows_server_errors_in_form(tmp_path):
 
     app.dependency_overrides[get_db] = override_get_db
     try:
-        client = TestClient(app)
+        client = TestClient(app, headers={"Sec-Fetch-Site": "same-origin"})
         missing = client.post(
             "/admin/veranstaltungen/neu",
             data={"name": "", "slug": "", "short_description": "Bleibt erhalten"},

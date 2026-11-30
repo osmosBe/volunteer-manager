@@ -41,7 +41,7 @@ def test_public_registration_and_cancellation_flow(tmp_path):
 
     app.dependency_overrides[get_db] = override_get_db
     try:
-        client = TestClient(app)
+        client = TestClient(app, headers={"Sec-Fetch-Site": "same-origin"})
         assert client.get("/").status_code == 200
         event_page = client.get("/veranstaltungen/volunteer-test")
         assert event_page.status_code == 200
@@ -271,7 +271,7 @@ def test_public_event_content_and_shift_filters(tmp_path):
 
     app.dependency_overrides[get_db] = override_get_db
     try:
-        client = TestClient(app)
+        client = TestClient(app, headers={"Sec-Fetch-Site": "same-origin"})
         page = client.get(f"/veranstaltungen/filterbar?team_id={info_team_id}")
         assert page.status_code == 200
         assert "Ausführliche Beschreibung" in page.text

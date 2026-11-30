@@ -36,7 +36,7 @@ def test_admin_can_create_plan_edit_and_duplicate_event(tmp_path):
     app.dependency_overrides[get_db] = override_get_db
     start = datetime.now(timezone.utc) + timedelta(days=10)
     try:
-        client = TestClient(app)
+        client = TestClient(app, headers={"Sec-Fetch-Site": "same-origin"})
         response = client.post(
             "/admin/veranstaltungen/neu",
             data={
@@ -254,7 +254,7 @@ def test_event_dates_are_required_while_times_are_optional(tmp_path):
 
     app.dependency_overrides[get_db] = override_get_db
     try:
-        client = TestClient(app)
+        client = TestClient(app, headers={"Sec-Fetch-Site": "same-origin"})
         created = client.post(
             "/admin/veranstaltungen/neu",
             data={
@@ -480,7 +480,7 @@ def test_admin_can_delete_only_unused_working_materials(tmp_path):
 
     app.dependency_overrides[get_db] = override_get_db
     try:
-        client = TestClient(app)
+        client = TestClient(app, headers={"Sec-Fetch-Site": "same-origin"})
         assert (
             client.post(
                 f"/admin/check-in/{assignment_id}",
