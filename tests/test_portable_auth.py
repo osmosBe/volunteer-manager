@@ -1,5 +1,6 @@
 import asyncio
 import json
+from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -242,8 +243,14 @@ def test_oidc_callback_without_transaction_fails_closed(monkeypatch):
     assert exc_info.value.status_code == 401
 
 
-def test_oidc_logout_removes_server_and_cookie_session(monkeypatch):
+@pytest.fixture
+def oidc_login_request(monkeypatch):
     _configure_oidc(monkeypatch)
+    clock = Mock()
+    clock.monotonic.return_value = 1000.0
+    monkeypatch.setattr("app.auth.oidc.time", clock)
+    monkeypatch.setattr("app.auth.oidc._transactions", {})
+    monkeypatch.setattr("app.auth.oidc._sessions", {})
     request = _request({})
 
     class FakeClient:
@@ -259,6 +266,33 @@ def test_oidc_logout_removes_server_and_cookie_session(monkeypatch):
 
     monkeypatch.setattr("app.auth.oidc._oauth_client", lambda settings: FakeClient())
     asyncio.run(begin_login(request))
+    return request, clock
+
+
+def test_oidc_expired_transaction_requires_new_login(oidc_login_request):
+    request, clock = oidc_login_request
+    clock.monotonic.return_value += 10 * 60
+
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(complete_login(request))
+
+    assert exc_info.value.status_code == 401
+    assert request.session == {}
+    assert get_current_user(request) is None
+
+
+def test_oidc_session_expires_after_eight_hours(oidc_login_request):
+    request, clock = oidc_login_request
+    asyncio.run(complete_login(request))
+    clock.monotonic.return_value += 8 * 60 * 60 - 1
+    assert get_current_user(request) is not None
+
+    clock.monotonic.return_value += 1
+    assert get_current_user(request) is None
+
+
+def test_oidc_logout_removes_server_and_cookie_session(oidc_login_request):
+    request, _ = oidc_login_request
     asyncio.run(complete_login(request))
     assert get_oidc_user(request) is not None
 
