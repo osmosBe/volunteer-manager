@@ -170,6 +170,69 @@ def test_anonymization_removes_personal_data_but_keeps_assignments(db):
     assert db.scalar(select(AuditLog).where(AuditLog.action == "volunteer.anonymized"))
 
 
+@pytest.mark.parametrize("already_anonymized", [False, True])
+def test_anonymization_redacts_mail_snapshots(db, already_anonymized):
+    event, _ = build_shift(db)
+    selected = volunteer_for(db, event, 1)
+    other = volunteer_for(db, event, 2)
+    original_email = selected.email
+    if already_anonymized:
+        # Simulate mail copies retained by an earlier release.
+        anonymize_volunteer(db, selected)
+
+    for mode, sent, recipient in [
+        ("automatic", False, original_email),
+        ("manual", False, None),
+        ("automatic", True, original_email),
+    ]:
+        db.add(
+            OutboxMessage(
+                volunteer_id=selected.id,
+                kind="email_verification",
+                subject=f"Nachricht an {original_email}",
+                body="Fiktiver Bearbeitungslink /anmeldung/testreferenz",
+                recipient_email=recipient,
+                delivery_mode=mode,
+                sent_at=datetime.now(timezone.utc) if sent else None,
+                last_error=None if sent else f"Fehler für {original_email}",
+            )
+        )
+    untouched = OutboxMessage(
+        volunteer_id=other.id,
+        kind="briefing",
+        subject="Anderes Briefing",
+        body="Eigener Inhalt",
+        recipient_email=other.email,
+        delivery_mode="manual",
+    )
+    db.add(untouched)
+    db.commit()
+
+    records = select(OutboxMessage).where(OutboxMessage.volunteer_id == selected.id)
+    history = {m.id: (m.kind, m.created_at, m.sent_at) for m in db.scalars(records)}
+    assert len(history) == 3
+    anonymize_volunteer(db, selected)
+    db.expire_all()
+
+    redacted = db.scalars(records).all()
+    assert {m.id: (m.kind, m.created_at, m.sent_at) for m in redacted} == history
+    for message in redacted:
+        assert message.recipient_email is None
+        assert message.subject == "Anonymisiert"
+        assert message.body == ""
+        assert message.last_error is None
+        assert message.delivery_mode == "disabled"
+    assert untouched.recipient_email == other.email
+    assert untouched.subject == "Anderes Briefing"
+    assert untouched.body == "Eigener Inhalt"
+    assert untouched.delivery_mode == "manual"
+    audit = select(AuditLog).where(
+        AuditLog.action == "volunteer.anonymized",
+        AuditLog.entity_id == str(selected.id),
+    )
+    assert len(db.scalars(audit).all()) == 1
+
+
 def test_admin_assignment_requires_explicit_override_for_time_conflict(db):
     event, first_shift = build_shift(db, capacity=2)
     volunteer = volunteer_for(db, event, 1)
