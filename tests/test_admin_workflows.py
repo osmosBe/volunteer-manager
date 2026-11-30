@@ -1,11 +1,13 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
 from app.database.base import Base
-from app.database.session import create_database_engine
+from app.database.session import create_database_engine, get_db
+from app.main import app
 from app.models import (
     AgeGroup,
     AssignmentStatus,
@@ -231,6 +233,68 @@ def test_anonymization_redacts_mail_snapshots(db, already_anonymized):
         AuditLog.entity_id == str(selected.id),
     )
     assert len(db.scalars(audit).all()) == 1
+
+
+def test_admin_anonymization_updates_contact_exports_and_printouts(db, monkeypatch):
+    event, shift = build_shift(db, capacity=2)
+    selected = volunteer_for(db, event, 1)
+    other = volunteer_for(db, event, 2)
+    selected.last_name = "Testperson-Auskunft"
+    other.last_name = "Kontrollperson"
+    selected.phone = "+430000000001"
+    for volunteer in (selected, other):
+        db.add(
+            ShiftAssignment(
+                volunteer=volunteer,
+                shift=shift,
+                assignment_status=AssignmentStatus.confirmed,
+            )
+        )
+    db.commit()
+
+    session_factory = sessionmaker(bind=db.get_bind())
+
+    def request_session():
+        with session_factory() as session:
+            yield session
+
+    monkeypatch.setitem(app.dependency_overrides, get_db, request_session)
+    detail_path = f"/admin/ehrenamtliche/{selected.id}"
+    contact_path = f"/admin/export/veranstaltungen/{event.id}/kontakte.csv"
+    print_path = f"/admin/veranstaltungen/{event.id}/druck"
+    event_outputs = [
+        contact_path,
+        f"/admin/export/veranstaltungen/{event.id}/schichten.csv",
+        f"{print_path}/schichtplan",
+        f"{print_path}/check-in",
+        f"{print_path}/qr-check-in",
+    ]
+    name, email, phone = selected.last_name, selected.email, selected.phone
+
+    with TestClient(app) as client:
+        for path in [detail_path, *event_outputs]:
+            before = client.get(path)
+            assert before.status_code == 200
+            assert name in before.text
+            if path in (detail_path, contact_path):
+                assert email in before.text
+                assert phone in before.text
+
+        result = client.post(
+            f"{detail_path}/anonymisieren",
+            data={"confirm": "ANONYMISIEREN"},
+            follow_redirects=False,
+        )
+        assert result.status_code == 303
+        assert result.headers["location"] == detail_path
+
+        for path in [detail_path, *event_outputs]:
+            after = client.get(path)
+            assert after.status_code == 200
+            for value in (name, email, phone):
+                assert value not in after.text
+            if path in event_outputs:
+                assert other.last_name in after.text
 
 
 def test_admin_assignment_requires_explicit_override_for_time_conflict(db):
