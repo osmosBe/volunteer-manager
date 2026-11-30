@@ -18,6 +18,7 @@ from app.models import (
     ShiftStatus,
     VolunteerStatus,
 )
+from app.services.admin import anonymize_volunteer
 from app.services.registrations import (
     RegistrationData,
     RegistrationError,
@@ -97,6 +98,32 @@ def test_registration_confirms_available_shifts_and_stores_only_token_hash(db):
     )
     assert get_volunteer_by_edit_token(db, result.edit_token).id == result.volunteer.id
     assert get_volunteer_by_edit_token(db, "not-a-real-token") is None
+
+
+def test_anonymization_revokes_issued_links_for_only_the_selected_registration(db):
+    event, first, _ = make_event_and_shifts(db)
+    selected = create_registration(db, event, registration_data(), [first.id])
+    other = create_registration(
+        db, event, registration_data("other@example.invalid"), [first.id]
+    )
+    notice = db.scalars(
+        select(OutboxMessage).where(
+            OutboxMessage.volunteer_id == selected.volunteer.id,
+            OutboxMessage.kind == "email_verification",
+        )
+    ).one()
+    token_match = re.search(r"email-bestaetigen/([A-Za-z0-9_-]+)", notice.body)
+    assert token_match is not None
+    assert selected.volunteer.email_verification_token_hash
+    assert get_volunteer_by_edit_token(db, selected.edit_token) is selected.volunteer
+
+    anonymize_volunteer(db, selected.volunteer)
+    db.expire_all()
+
+    assert get_volunteer_by_edit_token(db, selected.edit_token) is None
+    assert verify_email_token(db, token_match.group(1)) is None
+    assert get_volunteer_by_edit_token(db, other.edit_token) is other.volunteer
+    assert db.get(ShiftAssignment, selected.assignments[0].id) is not None
 
 
 def test_email_verification_is_one_time_and_records_confirmation(db):

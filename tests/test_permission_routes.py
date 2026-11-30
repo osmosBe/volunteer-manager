@@ -47,7 +47,7 @@ def permission_app(monkeypatch, tmp_path):
 
     app.dependency_overrides[get_db] = override_get_db
     try:
-        yield TestClient(app), Session
+        yield TestClient(app, headers={"Sec-Fetch-Site": "same-origin"}), Session
     finally:
         app.dependency_overrides.clear()
         get_settings.cache_clear()

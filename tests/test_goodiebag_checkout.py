@@ -135,7 +135,7 @@ def test_checkout_checkbox_uses_effective_shift_setting(tmp_path):
         assert response.status_code == 200
         assert f"goodiebag_received_{visible_id}" in response.text
         assert f"goodiebag_received_{hidden_id}" not in response.text
-        tampered = TestClient(app).post(
+        tampered = TestClient(app, headers={"Sec-Fetch-Site": "same-origin"}).post(
             f"/admin/check-in/{hidden_id}/check-out",
             data={"goodiebag_received": "true"},
         )
