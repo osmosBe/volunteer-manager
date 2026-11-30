@@ -59,7 +59,7 @@ def test_registration_verification_through_smtp_retry(local_app, monkeypatch):
 
     class OfflineSMTP(FakeSMTP):
         def send_message(self, message):
-            raise smtplib.SMTPServerDisconnected("Temporary test failure")
+            raise smtplib.SMTPDataError(451, b"Temporary rejection")
 
     monkeypatch.setattr("app.services.mail_delivery.smtplib.SMTP", OfflineSMTP)
     with session_factory() as db:
@@ -108,7 +108,8 @@ def test_registration_verification_through_smtp_retry(local_app, monkeypatch):
         queued = db.scalars(select(OutboxMessage)).one()
         assert queued.kind == "email_verification"
         assert queued.sent_at is None
-        assert queued.last_error == "SMTPServerDisconnected"
+        assert queued.last_error == "SMTPDataError"
+        assert queued.attempted_at is None
         message_id = queued.id
 
     monkeypatch.setattr("app.services.mail_delivery.smtplib.SMTP", FakeSMTP)
