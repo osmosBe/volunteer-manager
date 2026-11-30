@@ -1,5 +1,6 @@
 import re
 from datetime import datetime, timedelta, timezone
+from html.parser import HTMLParser
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -9,6 +10,19 @@ from app.database.base import Base
 from app.database.session import create_database_engine, get_db
 from app.main import app
 from app.models import Event, EventStatus, OutboxMessage, Role, Shift, ShiftStatus, Team
+
+
+class _PageAssets(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.urls = []
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if tag == "script" and attributes.get("src"):
+            self.urls.append(attributes["src"])
+        if tag == "link" and "stylesheet" in attributes.get("rel", "").lower().split():
+            self.urls.append(attributes["href"])
 
 
 def test_public_registration_and_cancellation_flow(tmp_path):
@@ -138,9 +152,21 @@ def test_public_registration_and_cancellation_flow(tmp_path):
             follow_redirects=False,
         )
         assert response.status_code == 303
+        assert response.headers["cache-control"] == "no-store"
         confirmation_url = response.headers["location"]
         confirmation = client.get(confirmation_url)
         assert confirmation.status_code == 200
+        assert confirmation.headers["cache-control"] == "no-store"
+        assert confirmation.headers["referrer-policy"] == "no-referrer"
+        assets = _PageAssets()
+        assets.feed(confirmation.text)
+        assert all(url.startswith("/static/") for url in assets.urls)
+        for filename in ("bootstrap.min.css", "bootstrap.bundle.min.js"):
+            url = f"/static/vendor/bootstrap-5.3.3/{filename}"
+            assert url in assets.urls
+            asset = client.get(url)
+            assert asset.status_code == 200
+            assert b"Bootstrap" in asset.content
         assert "Infopoint" in confirmation.text
         assert "Bitte bestätige deine E-Mail-Adresse" in confirmation.text
         assert "/zuteilungen/1/qr.svg" in confirmation.text
@@ -149,6 +175,7 @@ def test_public_registration_and_cancellation_flow(tmp_path):
         )
         assert qr_response.status_code == 200
         assert qr_response.headers["content-type"].startswith("image/svg+xml")
+        assert qr_response.headers["cache-control"] == "no-store"
         assert b"alex@example.org" not in qr_response.content
         with Session() as db:
             verification_message = db.scalar(

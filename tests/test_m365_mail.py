@@ -48,9 +48,11 @@ def graph_provider(handler, *, sleeps=None, max_attempts=3):
     )
 
 
-def test_console_provider_logs_metadata_without_body_or_attachments(caplog):
+def test_console_provider_logs_only_delivery_metadata(caplog):
     provider = ConsoleMailProvider()
     mail = message(
+        cc=[MailRecipient(email="cc@example.org")],
+        bcc=[MailRecipient(email="bcc@example.org")],
         text_body="sensitive-token-123",
         attachments=[
             MailAttachment(
@@ -65,12 +67,16 @@ def test_console_provider_logs_metadata_without_body_or_attachments(caplog):
         result = provider.send(mail, sender=MailRecipient(email="sender@example.org"))
 
     assert result.success is True
-    output = caplog.text
-    assert '"provider": "console"' in output
-    assert "to@example.org" in output
-    assert "Mail test" in output
-    assert "sensitive-token-123" not in output
-    assert "attachment-secret" not in output
+    records = [r for r in caplog.records if r.name == "app.mail"]
+    assert [json.loads(r.getMessage()) for r in records] == [
+        {
+            "provider": "console",
+            "operation": "send",
+            "success": True,
+            "recipient_count": 3,
+            "status_category": "local",
+        }
+    ]
 
 
 def test_console_provider_never_performs_external_http(monkeypatch):

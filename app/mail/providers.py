@@ -31,16 +31,11 @@ class ConsoleMailProvider(MailProvider):
     name = "console"
 
     def send(self, message: MailMessage, *, sender: MailRecipient) -> MailSendResult:
-        recipients = [
-            str(item.email) for item in [*message.to, *message.cc, *message.bcc]
-        ]
         _structured_log(
             provider=self.name,
             operation="send",
             success=True,
-            recipient_count=len(recipients),
-            recipients=recipients,
-            subject=message.subject,
+            recipient_count=len(message.to) + len(message.cc) + len(message.bcc),
             status_category="local",
         )
         return MailSendResult(success=True, provider=self.name)
