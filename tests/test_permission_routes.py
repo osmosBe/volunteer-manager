@@ -12,7 +12,7 @@ from app.config.settings import get_settings
 from app.database.base import Base
 from app.database.session import create_database_engine, get_db
 from app.main import app
-from app.models import AuditLog, OutboxMessage, SMTPConfiguration
+from app.models import AuditLog, MailTemplate, OutboxMessage, SMTPConfiguration
 from app.services.permissions import PermissionRepository, bootstrap_permissions
 from tests.test_mail_delivery import FakeSMTP, add_message
 
@@ -240,7 +240,6 @@ def test_route_permission_matrix(permission_app):
     assert client.get("/admin/check-in", headers=manager).status_code == 200
     for path in (
         "/admin/mail",
-        "/admin/einstellungen/mail-templates",
         "/admin/einstellungen/smtp",
         "/admin/branding",
         "/admin/einstellungen/rechtliches",
@@ -320,7 +319,35 @@ def test_post_login_redirects_to_authorized_landing(
     assert response.headers["location"] == expected_location
 
 
-def test_manager_mail_access_is_limited_to_outbox_and_individual_delivery(
+def test_manager_can_edit_mail_templates(permission_app):
+    client, Session = permission_app
+    headers = _role_header("Volunteer.Manager")
+    path = "/admin/einstellungen/mail-templates"
+    assert f'href="{path}"' in client.get("/admin", headers=headers).text
+    page = client.get(path, headers=headers)
+    assert page.status_code == 200
+    assert f'action="{path}/email_verification"' in page.text
+    update = {
+        "subject_template": "Anmeldung für {event_name}",
+        "body_template": "Hallo {first_name}, bitte bestätige: {verification_url}",
+        "delivery_mode": "manual",
+    }
+    saved = client.post(
+        f"{path}/email_verification",
+        headers=headers,
+        data=update,
+        follow_redirects=False,
+    )
+    assert saved.status_code == 303
+    assert saved.headers["location"] == path
+    with Session() as db:
+        template = db.scalars(
+            select(MailTemplate).where(MailTemplate.key == "email_verification")
+        ).one()
+        assert {field: getattr(template, field) for field in update} == update
+
+
+def test_manager_can_send_an_individual_outbox_message(
     permission_app,
     monkeypatch,
 ):
@@ -338,9 +365,9 @@ def test_manager_mail_access_is_limited_to_outbox_and_individual_delivery(
     page = client.get("/admin/outbox", headers=headers)
     assert page.status_code == 200
     assert 'action="/admin/outbox/versandweg"' not in page.text
+    assert 'href="/admin/einstellungen/mail-templates"' in page.text
     for path in (
         "/admin/mail",
-        "/admin/einstellungen/mail-templates",
         "/admin/einstellungen/smtp",
     ):
         assert f'href="{path}"' not in page.text
@@ -365,7 +392,6 @@ def test_manager_mail_access_is_limited_to_outbox_and_individual_delivery(
         assert db.get(OutboxMessage, message_id).sent_at
     for path in (
         "/admin/mail/test",
-        "/admin/einstellungen/mail-templates/email_verification",
         "/admin/einstellungen/smtp",
     ):
         assert (

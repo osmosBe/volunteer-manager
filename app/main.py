@@ -2227,7 +2227,7 @@ def smtp_configuration_submit(
 def mail_template_settings(
     request: Request,
     db: Session = db_dependency,
-    admin_user=strict_admin_dependency,
+    admin_user=admin_dependency,
 ):
     return templates.TemplateResponse(
         "admin_mail_templates.html",
@@ -2243,7 +2243,7 @@ def mail_template_settings(
 def mail_template_update(
     template_key: str,
     db: Session = db_dependency,
-    admin_user=strict_admin_dependency,
+    admin_user=admin_dependency,
     subject_template: Annotated[str, Form()] = "",
     body_template: Annotated[str, Form()] = "",
     delivery_mode: Annotated[str, Form()] = "manual",

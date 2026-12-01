@@ -100,7 +100,7 @@ TLS options are switched off.
 Registration queues `email_verification`; a change of address queues
 `email_changed_verification`. Both default to automatic. Registration updates
 and cancellations default to manual. Rejections and waitlist promotions default
-to automatic. Administrators can adjust the mode under **Mailflow & Vorlagen**.
+to automatic. Administrators and managers can adjust the mode under **Mailflow & Vorlagen**.
 A disabled template creates no new outbox entry. Briefing creation and
 confirmation currently record application state without queuing a notification.
 
@@ -345,12 +345,12 @@ Alembic creates the four system permissions and their initial App Role mappings 
 | Permission | Initial role        | Effective access                                                                                  |
 | ---------- | ------------------- | ------------------------------------------------------------------------------------------------- |
 | `admin`    | `Volunteer.Admin`   | all application and technical administration                                                      |
-| `manager`  | `Volunteer.Manager` | event and volunteer operations, outbox preview and individual delivery using the selected transport |
+| `manager`  | `Volunteer.Manager` | event and volunteer operations, mail templates and their delivery modes, outbox preview and individual delivery |
 | `checkin`  | `Volunteer.CheckIn` | event check-in, QR scan, check-in/check-out                                                       |
 | `police`   | `Volunteer.Police`  | reserved; no current routes                                                                       |
 
 Every new admin route must admit the database-mapped `admin` permission on its own.
-Mail diagnostics, test delivery, templates, SMTP settings, transport selection and batch delivery require `admin`.
+Mail diagnostics, test delivery, SMTP settings, transport selection and batch delivery require `admin`.
 Managers can retry one eligible outbox entry at a time.
 
 Administrators manage mappings at `/admin/permissions`. A permission may match any of:
