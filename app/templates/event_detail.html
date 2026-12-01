@@ -5,6 +5,7 @@
   <h1 class="display-5">{{ event.name }}</h1>
   <p class="lead mb-0">{{ event.short_description or 'Ehrenamtliche gesucht' }}</p>
 </header>
+<p><a href="{{ request.app.url_path_for('edit_link_form', slug=event.slug) }}">Verwaltungslink erneut anfordern</a></p>
 
 <div class="row g-4">
   <main class="col-lg-8">

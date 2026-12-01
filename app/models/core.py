@@ -306,6 +306,12 @@ class Volunteer(TimestampMixin, Base):
     consented_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     privacy_version: Mapped[str | None] = mapped_column(String(80))
     edit_token_hash: Mapped[str | None] = mapped_column(String(128), unique=True)
+    edit_recovery_hash: Mapped[str | None] = mapped_column(
+        String(64), unique=True, index=True
+    )
+    edit_recovery_requested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
     edit_token_revoked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True)
     )

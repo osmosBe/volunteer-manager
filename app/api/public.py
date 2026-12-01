@@ -3,7 +3,7 @@
 from datetime import date, time
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
@@ -16,12 +16,16 @@ from app.forms.query_filters import (
     parse_optional_id,
     parse_optional_time,
 )
-from app.models import Event, EventStatus, Shift, ShiftStatus
+from app.models import Event, EventStatus, OutboxMessage, Shift, ShiftStatus
+from app.services.edit_recovery import redeem_edit_link, request_edit_link
 from app.services.mail_delivery import (
+    deliver_automatic_ids,
+    outbox_transport,
     send_pending_automatic_messages,
 )
 from app.services.qr_codes import qr_svg
 from app.services.registrations import (
+    DuplicateRegistration,
     RegistrationData,
     RegistrationError,
     cancel_assignment,
@@ -316,6 +320,7 @@ def registration_form(
 @router.post("/veranstaltungen/{slug}/anmeldung")
 def submit_registration(
     slug: str,
+    background_tasks: BackgroundTasks,
     request: Request,
     db: DatabaseSession,
     first_name: Annotated[str, Form()] = "",
@@ -360,6 +365,8 @@ def submit_registration(
             ),
             parsed_shift_ids,
         )
+    except DuplicateRegistration:
+        result = None
     except RegistrationError as exc:
         field_errors = {exc.field_name: str(exc)} if exc.field_name else {}
         return templates.TemplateResponse(
@@ -375,10 +382,71 @@ def submit_registration(
             ),
             status_code=422,
         )
-    send_pending_automatic_messages(db, result.volunteer.id)
+    if result is not None:
+        _schedule_new_message(background_tasks, db, result.verification_message)
     return RedirectResponse(
-        url=f"/anmeldung/{result.edit_token}/bestaetigung", status_code=303
+        url=request.app.url_path_for("registration_receipt", slug=event.slug),
+        status_code=303,
     )
+
+
+@router.get("/veranstaltungen/{slug}/anmeldung/eingang")
+def registration_receipt(slug: str, request: Request, db: DatabaseSession):
+    event = get_public_event(db, slug)
+    return templates.TemplateResponse(
+        request, "registration_receipt.html", {"event": event}
+    )
+
+
+@router.get("/veranstaltungen/{slug}/verwaltungslink")
+def edit_link_form(slug: str, request: Request, db: DatabaseSession):
+    return templates.TemplateResponse(
+        request, "edit_link_request.html", {"event": get_public_event(db, slug)}
+    )
+
+
+def _deliver_new_message(bind, message_id: int) -> None:
+    with Session(bind) as db:
+        deliver_automatic_ids(db, [message_id], outbox_transport(db))
+
+
+def _schedule_new_message(
+    tasks: BackgroundTasks, db: Session, message: OutboxMessage | None
+) -> None:
+    if message is not None and message.delivery_mode == "automatic":
+        tasks.add_task(_deliver_new_message, db.get_bind(), message.id)
+
+
+@router.post("/veranstaltungen/{slug}/verwaltungslink")
+def submit_edit_link_request(
+    slug: str,
+    request: Request,
+    db: DatabaseSession,
+    background_tasks: BackgroundTasks,
+    email: Annotated[str, Form()] = "",
+):
+    event = get_public_event(db, slug)
+    message = request_edit_link(db, event, email)
+    _schedule_new_message(background_tasks, db, message)
+    return templates.TemplateResponse(
+        request, "edit_link_request.html", {"event": event, "submitted": True}
+    )
+
+
+@router.get("/anmeldung/verwaltungslink/{token}")
+def edit_link_activation(token: str, request: Request):
+    return templates.TemplateResponse(request, "edit_link_activation.html", {})
+
+
+@router.post("/anmeldung/verwaltungslink/{token}")
+def activate_edit_link(token: str, db: DatabaseSession):
+    new_token = redeem_edit_link(db, token)
+    if new_token is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Link ungültig oder abgelaufen. Bitte fordere einen neuen an.",
+        )
+    return RedirectResponse(url=f"/anmeldung/{new_token}/bestaetigung", status_code=303)
 
 
 @router.get("/anmeldung/email-bestaetigen/{token}")

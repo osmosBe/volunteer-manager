@@ -21,6 +21,7 @@ from app.models import (
     VolunteerStatus,
 )
 from app.services.admin import anonymize_volunteer
+from app.services.edit_recovery import redeem_edit_link, request_edit_link
 from app.services.mail_links import set_mail_origin
 from app.services.registrations import (
     RegistrationData,
@@ -380,3 +381,60 @@ def test_update_registration_revives_a_cancelled_assignment(db):
 
     assert assignments[0].id == result.assignments[0].id
     assert assignments[0].assignment_status == AssignmentStatus.confirmed
+
+
+@pytest.mark.parametrize("reason", ["expired", "changed", "revoked", "anonymized"])
+def test_edit_link_recovery_respects_lifetime_and_current_access(db, reason):
+    event, first, _ = make_event_and_shifts(db)
+    registration = create_registration(db, event, registration_data(), [first.id])
+    person = registration.volunteer
+    recovery = request_edit_link(db, event, person.email)
+    token = re.search(r"/verwaltungslink/([A-Za-z0-9_-]+)", recovery.body).group(1)
+    if reason == "expired":
+        person.edit_recovery_requested_at = datetime.now(timezone.utc) - timedelta(
+            minutes=31
+        )
+    elif reason == "changed":
+        update_registration(
+            db, person, registration_data("changed@example.org"), [first.id]
+        )
+    elif reason == "revoked":
+        person.edit_token_revoked_at = datetime.now(timezone.utc)
+    else:
+        anonymize_volunteer(db, person)
+    db.commit()
+    assert redeem_edit_link(db, token) is None
+    if reason == "expired":
+        assert request_edit_link(db, event, person.email) is not None
+    if reason in {"revoked", "anonymized"}:
+        assert request_edit_link(db, event, registration_data().email) is None
+
+
+def test_address_collision_preserves_assignments_and_other_events(db):
+    event, first, second = make_event_and_shifts(db)
+    one = create_registration(db, event, registration_data(), [first.id])
+    two = create_registration(
+        db, event, registration_data("other@example.org"), [second.id]
+    )
+    with pytest.raises(RegistrationError) as error:
+        update_registration(db, two.volunteer, registration_data(), [first.id])
+    assert error.value.field_name == "email"
+    assert two.volunteer.email == "other@example.org"
+    assert [a.shift_id for a in two.volunteer.assignments] == [second.id]
+    # Simulate distinct historical registrations from before the event address policy.
+    two.volunteer.email_normalized = one.volunteer.email_normalized
+    db.commit()
+    assert request_edit_link(db, event, one.volunteer.email) is None
+    assert (
+        get_volunteer_by_edit_token(db, one.edit_token).id
+        != get_volunteer_by_edit_token(db, two.edit_token).id
+    )
+    event.slug = "previous-event"
+    db.commit()
+    another, new_shift, _ = make_event_and_shifts(db)
+    assert (
+        create_registration(
+            db, another, registration_data(), [new_shift.id]
+        ).volunteer.event_id
+        == another.id
+    )

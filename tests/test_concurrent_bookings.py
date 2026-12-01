@@ -1,6 +1,7 @@
 """Run against file-backed SQLite locally and the disposable PostgreSQL CI service."""
 
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from threading import Barrier
@@ -34,7 +35,9 @@ from app.services.admin import (
     promote_first_waitlisted,
 )
 from app.services.checkins import CheckInError, check_in_assignment
+from app.services.edit_recovery import redeem_edit_link, request_edit_link
 from app.services.registrations import (
+    DuplicateRegistration,
     RegistrationData,
     RegistrationError,
     create_registration,
@@ -367,3 +370,71 @@ def test_pending_assignment_is_active_but_leaves_the_place_available(booking_db)
         assert available_places(db, shift) == 0
         with pytest.raises(AdminWorkflowError, match="voll"):
             change_assignment_status(db, pending, AssignmentStatus.confirmed)
+
+
+def test_parallel_first_registrations_share_one_event_email_across_shifts(booking_db):
+    sessions, event_id, shift_ids = booking_db
+    ready = Barrier(2)
+
+    def register(shift_id):
+        with sessions() as db:
+            event = db.get(Event, event_id)
+            ready.wait(timeout=15)
+            try:
+                create_registration(db, event, contact(1), [shift_id])
+            except DuplicateRegistration:
+                return False
+            return True
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        assert sorted(executor.map(register, shift_ids)) == [False, True]
+    with sessions() as db:
+        volunteer = db.scalars(
+            select(Volunteer).where(Volunteer.event_id == event_id)
+        ).one()
+        assert len(volunteer.assignments) == 1
+        assert (
+            len(
+                list(
+                    db.scalars(
+                        select(OutboxMessage).where(
+                            OutboxMessage.volunteer_id == volunteer.id
+                        )
+                    )
+                )
+            )
+            == 1
+        )
+
+
+def test_concurrent_recovery_issues_and_redeems_only_once(booking_db):
+    sessions, event_id, (shift_id, _) = booking_db
+    with sessions() as db:
+        event = db.get(Event, event_id)
+        registration = create_registration(db, event, contact(1), [shift_id])
+        original = registration.edit_token
+    ready = Barrier(2)
+
+    def request_link(_):
+        with sessions() as db:
+            event = db.get(Event, event_id)
+            ready.wait(timeout=15)
+            message = request_edit_link(db, event, contact(1).email)
+            return message.body if message else None
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        messages = list(filter(None, executor.map(request_link, range(2))))
+    assert len(messages) == 1
+    token = re.search(r"/verwaltungslink/([A-Za-z0-9_-]+)", messages[0]).group(1)
+
+    def redeem(_):
+        with sessions() as db:
+            ready.wait(timeout=15)
+            return redeem_edit_link(db, token)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        replacements = list(filter(None, executor.map(redeem, range(2))))
+    assert len(replacements) == 1
+    with sessions() as db:
+        assert get_volunteer_by_edit_token(db, original) is None
+        assert get_volunteer_by_edit_token(db, replacements[0]) is not None

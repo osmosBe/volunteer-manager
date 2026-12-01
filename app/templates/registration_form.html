@@ -10,6 +10,7 @@
 
 <h1>Anmeldung: {{ event.name }}</h1>
 <p>{{ event.short_description or '' }}</p>
+<p><a href="{{ request.app.url_path_for('edit_link_form', slug=event.slug) }}">Verwaltungslink erneut anfordern</a></p>
 
 <form class="card card-body mb-4" method="get">
   <h2 class="h5">Schichten filtern</h2>

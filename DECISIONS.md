@@ -53,6 +53,21 @@ SHA-256 hash is stored. The token can be revoked and possession is required to
 read or change the registration. Looking up an e-mail address never exposes a
 different person's data.
 
+One normalized e-mail address can register once per event and can select
+several shifts. The address can register again for another event. Public and
+administrative creation and changes of address serialize claims on the event.
+Existing duplicate records keep their individual links and assignments.
+
+The public receipt contains no personal link. A second valid submission with
+the same address has the same receipt and queues no new message. For an
+existing public registration, a separate request sends an activation link to
+the stored address. It expires after 30 minutes. During this interval another
+request cannot replace it. Opening the link does not change anything until the
+recipient confirms. Confirmation replaces the previous edit token. A changed
+address, revoked access, or anonymization invalidates a pending recovery link.
+If historical records share an address, the event team must resolve the
+ambiguity before link recovery can identify a single registration.
+
 ## Messages use a persistent outbox
 
 Application workflows queue messages according to the template's current delivery

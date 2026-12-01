@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Verwaltungslink erneut anfordern</h1>
+<p>{{ event.name }}</p>
+{% if submitted %}
+  <p role="status">Wenn zu dieser Adresse eine Anmeldung mit gültigem Verwaltungszugang gehört, erhältst du eine E-Mail. Schau bitte auch im Spamordner nach. Du kannst nach 30 Minuten erneut einen Link anfordern.</p>
+{% else %}
+  <form method="post">
+    <label class="form-label" for="email">E-Mail-Adresse deiner Anmeldung</label>
+    <input class="form-control mb-3" id="email" name="email" type="email" autocomplete="email" maxlength="255" required>
+    <button class="btn btn-primary" type="submit">Link anfordern</button>
+  </form>
+{% endif %}
+{% endblock %}

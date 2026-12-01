@@ -68,6 +68,19 @@ DEFAULT_TEMPLATES = (
         delivery_mode=AUTOMATIC,
     ),
     TemplateDefinition(
+        key="edit_link_recovery",
+        name="Verwaltungslink erneut anfordern",
+        trigger_description="Auf Anforderung über die Veranstaltungsseite.",
+        subject="Verwaltungslink für {event_name} angefordert",
+        body=(
+            "Hallo {first_name},\n\nhier kannst du innerhalb von 30 Minuten "
+            "einen neuen Verwaltungslink aktivieren:\n{edit_url}\n\n"
+            "Falls du keinen Link angefordert hast, kannst du diese E-Mail ignorieren. "
+            "Dein bisheriger Link funktioniert weiterhin, bis du den neuen aktivierst."
+        ),
+        delivery_mode=AUTOMATIC,
+    ),
+    TemplateDefinition(
         key="registration_updated",
         name="Anmeldung geändert",
         trigger_description="Nach einer Änderung von Kontaktdaten oder Schichten.",
