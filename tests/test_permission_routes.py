@@ -2,6 +2,7 @@ import base64
 import json
 import os
 import subprocess
+from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Thread
 
@@ -506,6 +507,25 @@ def test_native_outbox_form_supplies_its_origin(permission_app, tmp_path):
             thread.join()
 
 
+class _MailDomainOptions(HTMLParser):
+    def __init__(self, page):
+        super().__init__()
+        self.values = {}
+        self.in_select = False
+        self.feed(page)
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if tag == "select":
+            self.in_select = attributes.get("id") == "mail-origin"
+        elif tag == "option" and self.in_select:
+            self.values[attributes["value"]] = "selected" in attributes
+
+    def handle_endtag(self, tag):
+        if tag == "select":
+            self.in_select = False
+
+
 def test_only_admin_selects_an_approved_mail_domain(permission_app, monkeypatch):
     client, session_factory = permission_app
     monkeypatch.setenv(
@@ -519,7 +539,11 @@ def test_only_admin_selects_an_approved_mail_domain(permission_app, monkeypatch)
     alias = "https://join.example.org"
     assert path not in client.get("/admin/outbox", headers=manager).text
     page = client.get("/admin/outbox", headers=admin)
-    assert path in page.text and "https://events.example.org" in page.text
+    assert _MailDomainOptions(page.text).values == {
+        "default": True,
+        alias: False,
+        "https://events.example.org": False,
+    }
     for headers, origin, status in (
         (manager, alias, 403),
         (admin, "https://unlisted.example.org", 422),
@@ -536,9 +560,12 @@ def test_only_admin_selects_an_approved_mail_domain(permission_app, monkeypatch)
         follow_redirects=False,
     )
     assert response.status_code == 303
-    assert (
-        f'value="{alias}" selected' in client.get("/admin/outbox", headers=admin).text
-    )
+    page = client.get("/admin/outbox", headers=admin)
+    assert _MailDomainOptions(page.text).values == {
+        "default": False,
+        alias: True,
+        "https://events.example.org": False,
+    }
     with session_factory() as db:
         assert mail_link_base_url(db) == alias
         assert (
@@ -552,7 +579,7 @@ def test_only_admin_selects_an_approved_mail_domain(permission_app, monkeypatch)
     with session_factory() as db:
         assert mail_link_base_url(db) == "https://app.example.org"
     page = client.get("/admin/outbox", headers=admin)
-    assert 'value="default" selected' in page.text and alias not in page.text
+    assert _MailDomainOptions(page.text).values == {"default": True}
 
 
 @pytest.mark.parametrize(
