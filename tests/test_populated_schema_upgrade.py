@@ -76,6 +76,12 @@ def test_upgrade_preserves_existing_registration(tmp_path):
                 conn.scalar(text("SELECT transport FROM outbox_settings WHERE id = 1"))
                 == "smtp"
             )
+            assert (
+                conn.scalar(
+                    text("SELECT mail_link_origin FROM outbox_settings WHERE id = 1")
+                )
+                is None
+            )
             waiting = conn.execute(text("""
                     SELECT delivery_mode, attempted_at, attempted_via,
                            sent_at, last_error

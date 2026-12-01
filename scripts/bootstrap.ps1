@@ -219,6 +219,9 @@ $MigrationJobName = Resolve-RequiredValue $MigrationJobName "Azure Container App
 
 $containerApp = Get-AzJson containerapp show --name $ContainerAppName --resource-group $DevResourceGroup
 $appBaseUrl = "https://$($containerApp.properties.configuration.ingress.fqdn)"
+if (-not [string]::IsNullOrWhiteSpace($existingVariables["APP_BASE_URL"])) {
+    $appBaseUrl = $existingVariables["APP_BASE_URL"]
+}
 if ([string]::IsNullOrWhiteSpace($ContainerAppEnvironmentName)) {
     $ContainerAppEnvironmentName = Split-Path -Leaf $containerApp.properties.managedEnvironmentId
 }

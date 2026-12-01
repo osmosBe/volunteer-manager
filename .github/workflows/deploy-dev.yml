@@ -72,6 +72,10 @@ jobs:
               exit 1
             fi
           done
+          if [[ "$CONFIG_URL" != https://* ]]; then
+            echo "Configure the external HTTPS base URL in the development environment." >&2
+            exit 1
+          fi
           acr_name="${CONFIG_ACR%%.azurecr.io}"
           {
             echo "ACR_NAME=$acr_name"
@@ -79,7 +83,7 @@ jobs:
             echo "CONTAINER_APP_NAME=$CONFIG_APP"
             echo "RESOURCE_GROUP=$CONFIG_GROUP"
             echo "MIGRATION_JOB_NAME=$CONFIG_JOB"
-            echo "DEV_APP_URL=$CONFIG_URL"
+            echo "DEV_APP_URL=${CONFIG_URL%/}"
             echo "DEPLOY_IMAGE=$acr_name.azurecr.io/${IMAGE_NAME}:${DEPLOY_SHA}"
           } >> "$GITHUB_ENV"
           {
@@ -139,7 +143,7 @@ jobs:
             --target-port 8000 \
             --output none
 
-      - name: Configure DEV presentation
+      - name: Configure DEV public URL and presentation
         env:
           CONFIG_DEMO_MODE: ${{ vars.DEMO_MODE }}
           CONFIG_APP_NAME: ${{ vars.APP_NAME }}
@@ -162,7 +166,7 @@ jobs:
           az containerapp update \
             --name "$CONTAINER_APP_NAME" \
             --resource-group "$RESOURCE_GROUP" \
-            --set-env-vars "DEMO_MODE=$demo_mode" "APP_NAME=$app_name" "MAIL_FROM_NAME=$mail_from_name" \
+            --set-env-vars "DEMO_MODE=$demo_mode" "APP_NAME=$app_name" "MAIL_FROM_NAME=$mail_from_name" "APP_BASE_URL=$DEV_APP_URL" \
             --output none
           echo "DEPLOYED_DEMO_MODE=$demo_mode" >> "$GITHUB_ENV"
           echo "DEPLOYED_APP_NAME=$app_name" >> "$GITHUB_ENV"
@@ -240,6 +244,15 @@ jobs:
             echo "DEV revision mismatch: expected $EXPECTED_VERSION, got ${actual_version:-unavailable}." >&2
             exit 1
           fi
+          ready_revision=$(az containerapp show --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" \
+            --query properties.latestReadyRevisionName --output tsv)
+          configured_url=$(az containerapp revision show --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" \
+            --revision "$ready_revision" --query "properties.template.containers[0].env[?name=='APP_BASE_URL'].value | [0]" --output tsv)
+          if [ "$configured_url" != "$base_url" ]; then
+            echo "The ready revision's APP_BASE_URL does not match the public DEV URL." >&2
+            exit 1
+          fi
+          echo "Public mail-link base URL verified on the ready DEV revision."
           curl --fail --silent --show-error "$base_url/health/live" >/dev/null
           ready_json=$(curl --fail --silent --show-error "$base_url/health/ready")
           ready_database=$(printf '%s' "$ready_json" | python -c 'import json,sys; print(json.load(sys.stdin).get("database", ""))')

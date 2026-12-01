@@ -104,6 +104,13 @@ to automatic. Administrators and managers can adjust the mode under **Mailflow &
 A disabled template creates no new outbox entry. Briefing creation and
 confirmation currently record application state without queuing a notification.
 
+Verification and registration-management links use the application's external
+`APP_BASE_URL` when the message is queued. Azure DEV deploys the URL from the
+GitHub development environment into the running Container App. For self-hosting,
+set `APP_BASE_URL` to the public HTTPS address in the deployment environment.
+Changing it affects newly generated messages. Retrying an existing outbox entry
+sends the text that was originally saved.
+
 New workflow events still trigger eligible automatic messages for that person.
 For an existing backlog, open **Outbox** and explicitly submit the displayed
 batch (up to 25 automatic entries). Saving a transport or deploying an upgrade

@@ -104,12 +104,14 @@ def test_registration_verification_through_smtp_retry(local_app, monkeypatch):
         follow_redirects=False,
     )
     assert response.status_code == 303
+    expected_edit_url = "https://volunteer.example.org" + response.headers["location"]
     with session_factory() as db:
         queued = db.scalars(select(OutboxMessage)).one()
         assert queued.kind == "email_verification"
         assert queued.sent_at is None
         assert queued.last_error == "SMTPDataError"
         assert queued.attempted_at is None
+        assert expected_edit_url in queued.body.splitlines()
         message_id = queued.id
 
     monkeypatch.setattr("app.services.mail_delivery.smtplib.SMTP", FakeSMTP)
@@ -135,6 +137,8 @@ def test_registration_verification_through_smtp_retry(local_app, monkeypatch):
         assert queued.last_error is None
         assert db.get(Volunteer, queued.volunteer_id).email_verified_at is None
 
+    assert expected_edit_url in mail.get_content().splitlines()
+    assert client.get(expected_edit_url).status_code == 200
     assert client.get(verification_url).status_code == 200
     assert client.get(verification_url).status_code == 404
     with session_factory() as db:
