@@ -111,6 +111,8 @@ set `APP_BASE_URL` to the public HTTPS address in the deployment environment.
 To offer another domain, first bind its DNS name and TLS certificate to the
 same deployment. Add its exact hostname to `MAIL_LINK_ALLOWED_HOSTS` in the
 GitHub `development` environment or in the self-hosted environment and redeploy.
+An invalid entry disables all additional domains. The app logs a warning and
+uses its configured app address until the list is corrected and redeployed.
 This optional comma-separated list accepts names such as
 `anmeldung.example.org,events.example.org`. Under **Admin → Outbox → Domain
 für Links in neuen E-Mails**, administrators can select one of these HTTPS

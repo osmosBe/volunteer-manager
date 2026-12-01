@@ -1,3 +1,4 @@
+import logging
 import re
 from functools import lru_cache
 from typing import Annotated, Any, Literal
@@ -97,7 +98,11 @@ class Settings(BaseSettings):
                 or len("https://" + host) > 255
                 or host.endswith(".localhost")
             ):
-                raise ValueError("MAIL_LINK_ALLOWED_HOSTS requires exact DNS hostnames")
+                logging.getLogger(__name__).warning(
+                    "Invalid MAIL_LINK_ALLOWED_HOSTS: alternate mail domains disabled. "
+                    "Configure a comma-separated list of exact DNS hostnames."
+                )
+                return []
         return hosts
 
     @model_validator(mode="after")
