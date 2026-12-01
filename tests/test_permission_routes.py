@@ -10,7 +10,6 @@ import pytest
 from fastapi import Request
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
-from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
@@ -574,8 +573,10 @@ def test_only_admin_selects_an_approved_mail_domain(permission_app, monkeypatch)
             )
             == 1
         )
-    monkeypatch.delenv("MAIL_LINK_ALLOWED_HOSTS")
+    monkeypatch.setenv("MAIL_LINK_ALLOWED_HOSTS", "join.example.org,invalid")
     get_settings.cache_clear()
+    assert client.get("/healthz").status_code == 200
+    assert client.post(path, headers=admin, data={"origin": alias}).status_code == 422
     with session_factory() as db:
         assert mail_link_base_url(db) == "https://app.example.org"
     page = client.get("/admin/outbox", headers=admin)
@@ -593,6 +594,8 @@ def test_only_admin_selects_an_approved_mail_domain(permission_app, monkeypatch)
         "localhost",
     ],
 )
-def test_mail_domain_configuration_requires_exact_dns_names(host):
-    with pytest.raises(ValidationError, match="exact DNS hostnames"):
-        Settings(mail_link_allowed_hosts=[host])
+def test_invalid_mail_domain_disables_entire_list(host, monkeypatch, caplog):
+    monkeypatch.setenv("MAIL_LINK_ALLOWED_HOSTS", f"join.example.org,{host}")
+    assert Settings().mail_link_allowed_hosts == []
+    assert "alternate mail domains disabled" in caplog.text
+    assert host not in caplog.text
