@@ -3,7 +3,7 @@
 import json
 from datetime import datetime
 
-from sqlalchemy import func, select, update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.database.session import lock_for_update
@@ -19,18 +19,15 @@ from app.models import (
 )
 from app.models.core import utcnow
 from app.services.mail_templates import DISABLED, queue_templated_mail
+from app.services.shift_capacity import (
+    ACTIVE_ASSIGNMENT_STATUSES,
+    OCCUPIED_STATUSES,
+    available_places,
+)
 
 
 class AdminWorkflowError(ValueError):
     pass
-
-
-OCCUPIED_STATUSES = {
-    AssignmentStatus.confirmed,
-    AssignmentStatus.checked_in,
-    AssignmentStatus.attended,
-}
-ACTIVE_ASSIGNMENT_STATUSES = OCCUPIED_STATUSES | {AssignmentStatus.pending}
 
 
 def record_audit(
@@ -54,16 +51,6 @@ def record_audit(
     return entry
 
 
-def _shift_is_full(db: Session, shift: Shift) -> bool:
-    occupied = db.scalar(
-        select(func.count(ShiftAssignment.id)).where(
-            ShiftAssignment.shift_id == shift.id,
-            ShiftAssignment.assignment_status.in_(OCCUPIED_STATUSES),
-        )
-    )
-    return occupied >= shift.needed_count
-
-
 def change_assignment_status(
     db: Session, assignment: ShiftAssignment, new_status: AssignmentStatus
 ) -> ShiftAssignment:
@@ -73,7 +60,7 @@ def change_assignment_status(
     if (
         new_status == AssignmentStatus.confirmed
         and assignment.assignment_status not in OCCUPIED_STATUSES
-        and _shift_is_full(db, shift)
+        and available_places(db, shift) == 0
     ):
         raise AdminWorkflowError(
             "Die Schicht ist voll. Bitte auf Warteliste setzen oder Kapazität erhöhen."
@@ -139,7 +126,7 @@ def assign_volunteer(
             f"Zeitkonflikt mit {names}. Für das Übersteuern ist eine "
             "zweite Bestätigung nötig."
         )
-    if status == AssignmentStatus.confirmed and _shift_is_full(db, shift):
+    if status == AssignmentStatus.confirmed and available_places(db, shift) == 0:
         raise AdminWorkflowError(
             "Die Schicht ist voll. Bitte auf Warteliste setzen oder Kapazität erhöhen."
         )
@@ -169,7 +156,7 @@ def assign_volunteer(
 
 def promote_first_waitlisted(db: Session, shift: Shift) -> ShiftAssignment:
     lock_for_update(db, shift)
-    if _shift_is_full(db, shift):
+    if available_places(db, shift) == 0:
         raise AdminWorkflowError("Die Schicht hat derzeit keinen freien Platz.")
     assignment = db.scalar(
         select(ShiftAssignment)
