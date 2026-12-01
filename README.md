@@ -345,9 +345,13 @@ Alembic creates the four system permissions and their initial App Role mappings 
 | Permission | Initial role        | Effective access                                                                                  |
 | ---------- | ------------------- | ------------------------------------------------------------------------------------------------- |
 | `admin`    | `Volunteer.Admin`   | all application and technical administration                                                      |
-| `manager`  | `Volunteer.Manager` | operational access except DB diagnostics, SMTP, permission management, and admin mail diagnostics |
+| `manager`  | `Volunteer.Manager` | event and volunteer operations, outbox preview and individual delivery using the selected transport |
 | `checkin`  | `Volunteer.CheckIn` | event check-in, QR scan, check-in/check-out                                                       |
 | `police`   | `Volunteer.Police`  | reserved; no current routes                                                                       |
+
+Every new admin route must admit the database-mapped `admin` permission on its own.
+Mail diagnostics, test delivery, templates, SMTP settings, transport selection and batch delivery require `admin`.
+Managers can retry one eligible outbox entry at a time.
 
 Administrators manage mappings at `/admin/permissions`. A permission may match any of:
 
@@ -582,7 +586,7 @@ pg_restore -d volunteer_restore_test volunteer.dump
 | `/debug/db`          | safe database status                       | `DEBUG=true` only |
 | `/debug/easyauth`    | safe EasyAuth diagnostics                  | `DEBUG=true` only |
 | `/debug/oidc`        | safe OIDC diagnostics                      | `DEBUG=true` only |
-| `/debug/mail`        | safe mail configuration flags              | `DEBUG=true` only |
+| `/debug/mail`        | safe mail configuration flags              | admin and `DEBUG=true` |
 
 Debug endpoints return `404` when `DEBUG=false`. They never expose database URLs, client secrets, access/ID/refresh tokens, Graph bearer tokens, raw authorization responses, or a full environment dump.
 

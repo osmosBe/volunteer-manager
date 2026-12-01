@@ -2,6 +2,8 @@ import base64
 import json
 
 import pytest
+from fastapi import Request
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
@@ -10,8 +12,9 @@ from app.config.settings import get_settings
 from app.database.base import Base
 from app.database.session import create_database_engine, get_db
 from app.main import app
-from app.models import AuditLog
+from app.models import AuditLog, OutboxMessage, SMTPConfiguration
 from app.services.permissions import PermissionRepository, bootstrap_permissions
+from tests.test_mail_delivery import FakeSMTP, add_message
 
 
 def _role_header(role: str) -> dict[str, str]:
@@ -175,6 +178,26 @@ def test_non_admin_permissions_cannot_manage_permission_mappings(permission_app,
     )
 
 
+def test_every_admin_route_accepts_administration_alone(permission_app):
+    _, Session = permission_app
+    headers = _role_header("Volunteer.Admin")
+    request = Request(
+        {
+            "type": "http",
+            "headers": [(k.encode(), v.encode()) for k, v in headers.items()],
+        }
+    )
+    with Session() as db:
+        for route in app.routes:
+            if not isinstance(route, APIRoute) or route.path.split("/")[1] != "admin":
+                continue
+            guards = [
+                d.call for d in route.dependant.dependencies if d.name == "admin_user"
+            ]
+            assert len(guards) == 1, route.path
+            assert guards[0](request, db).roles == ["Volunteer.Admin"], route.path
+
+
 def test_route_permission_matrix(permission_app):
     client, _ = permission_app
     admin = _role_header("Volunteer.Admin")
@@ -191,6 +214,8 @@ def test_route_permission_matrix(permission_app):
         "/admin/permissions",
         "/admin/db",
         "/admin/mail",
+        "/admin/einstellungen/mail-templates",
+        "/admin/outbox",
     ):
         assert client.get(path, headers=admin).status_code == 200, path
     admin_dashboard = client.get("/admin", headers=admin)
@@ -213,8 +238,9 @@ def test_route_permission_matrix(permission_app):
     assert "/admin/einstellungen/rechtliches" not in manager_dashboard.text
     assert "/admin/db" not in manager_dashboard.text
     assert client.get("/admin/check-in", headers=manager).status_code == 200
-    assert client.get("/admin/mail", headers=manager).status_code == 200
     for path in (
+        "/admin/mail",
+        "/admin/einstellungen/mail-templates",
         "/admin/einstellungen/smtp",
         "/admin/branding",
         "/admin/einstellungen/rechtliches",
@@ -294,14 +320,60 @@ def test_post_login_redirects_to_authorized_landing(
     assert response.headers["location"] == expected_location
 
 
-def test_manager_can_inspect_outbox_without_changing_transport_or_processing_batch(
+def test_manager_mail_access_is_limited_to_outbox_and_individual_delivery(
     permission_app,
+    monkeypatch,
 ):
-    client, _ = permission_app
+    client, Session = permission_app
     headers = {**_role_header("Volunteer.Manager"), "Sec-Fetch-Site": "same-origin"}
+    monkeypatch.setattr("smtplib.SMTP", FakeSMTP)
+    monkeypatch.setattr(FakeSMTP, "sent_messages", [])
+    with Session() as db:
+        db.add(
+            SMTPConfiguration(
+                enabled=True, host="smtp.example.org", from_email="sender@example.org"
+            )
+        )
+        message_id = add_message(db).id
     page = client.get("/admin/outbox", headers=headers)
     assert page.status_code == 200
     assert 'action="/admin/outbox/versandweg"' not in page.text
+    for path in (
+        "/admin/mail",
+        "/admin/einstellungen/mail-templates",
+        "/admin/einstellungen/smtp",
+    ):
+        assert f'href="{path}"' not in page.text
+    send_path = f"/admin/outbox/{message_id}/senden"
+    assert f'action="{send_path}"' in page.text
+    assert not FakeSMTP.sent_messages
+    assert (
+        client.post(
+            send_path,
+            headers=headers,
+            data={"transport": "smtp"},
+            follow_redirects=False,
+        ).status_code
+        == 303
+    )
+    assert (
+        client.post(send_path, headers=headers, data={"transport": "smtp"}).status_code
+        == 422
+    )
+    assert len(FakeSMTP.sent_messages) == 1
+    with Session() as db:
+        assert db.get(OutboxMessage, message_id).sent_at
+    for path in (
+        "/admin/mail/test",
+        "/admin/einstellungen/mail-templates/email_verification",
+        "/admin/einstellungen/smtp",
+    ):
+        assert (
+            client.post(
+                path, headers=headers, data={"recipient": "fixture@example.org"}
+            ).status_code
+            == 403
+        )
     for path, data in [
         ("versandweg", {"transport": "smtp"}),
         ("automatik", {"transport": "smtp", "message_ids": [1]}),
@@ -310,3 +382,20 @@ def test_manager_can_inspect_outbox_without_changing_transport_or_processing_bat
             client.post(f"/admin/outbox/{path}", headers=headers, data=data).status_code
             == 403
         )
+
+
+def test_debug_mail_requires_administration_even_in_debug_mode(
+    permission_app, monkeypatch
+):
+    client, _ = permission_app
+    monkeypatch.setenv("DEBUG", "true")
+    get_settings.cache_clear()
+    assert client.get("/debug/mail").status_code == 401
+    assert (
+        client.get("/debug/mail", headers=_role_header("Volunteer.Manager")).status_code
+        == 403
+    )
+    assert (
+        client.get("/debug/mail", headers=_role_header("Volunteer.Admin")).status_code
+        == 200
+    )

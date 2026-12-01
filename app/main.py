@@ -30,7 +30,7 @@ from app.auth.oidc import begin_login, clear_login, complete_login, oidc_diagnos
 from app.auth.permissions import (
     has_permission,
     permission_names,
-    require_any_permission,
+    require_admin_access,
     require_permission,
 )
 from app.auth.provider import get_current_user
@@ -100,8 +100,8 @@ from app.services.qr_codes import qr_svg
 from app.services.volunteers import deterministic_email_hash
 from app.template_engine import templates
 
-admin_dependency = Depends(require_any_permission(["admin", "manager"]))
-checkin_dependency = Depends(require_any_permission(["admin", "manager", "checkin"]))
+admin_dependency = Depends(require_admin_access("manager"))
+checkin_dependency = Depends(require_admin_access("manager", "checkin"))
 strict_admin_dependency = Depends(require_permission("admin"))
 db_dependency = Depends(get_db)
 
@@ -2227,7 +2227,7 @@ def smtp_configuration_submit(
 def mail_template_settings(
     request: Request,
     db: Session = db_dependency,
-    admin_user=admin_dependency,
+    admin_user=strict_admin_dependency,
 ):
     return templates.TemplateResponse(
         "admin_mail_templates.html",
@@ -2243,7 +2243,7 @@ def mail_template_settings(
 def mail_template_update(
     template_key: str,
     db: Session = db_dependency,
-    admin_user=admin_dependency,
+    admin_user=strict_admin_dependency,
     subject_template: Annotated[str, Form()] = "",
     body_template: Annotated[str, Form()] = "",
     delivery_mode: Annotated[str, Form()] = "manual",

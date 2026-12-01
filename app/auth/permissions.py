@@ -70,8 +70,9 @@ def require_permission(permission_name: str):
     return dependency
 
 
-def require_any_permission(permission_names: list[str]):
-    required = tuple(dict.fromkeys(permission_names))
+def require_admin_access(*delegated_permissions: str):
+    """Grant an admin route to Administration and its explicitly delegated roles."""
+    required = ("admin", *delegated_permissions)
 
     def dependency(request: Request, db: Session = db_dependency) -> AuthenticatedUser:
         user = get_current_user(request)
