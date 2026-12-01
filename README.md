@@ -100,7 +100,7 @@ TLS options are switched off.
 Registration queues `email_verification`; a change of address queues
 `email_changed_verification`. Both default to automatic. Registration updates
 and cancellations default to manual. Rejections and waitlist promotions default
-to automatic. Administrators can adjust the mode under **Mailflow & Vorlagen**.
+to automatic. Administrators and managers can adjust the mode under **Mailflow & Vorlagen**.
 A disabled template creates no new outbox entry. Briefing creation and
 confirmation currently record application state without queuing a notification.
 
@@ -345,9 +345,13 @@ Alembic creates the four system permissions and their initial App Role mappings 
 | Permission | Initial role        | Effective access                                                                                  |
 | ---------- | ------------------- | ------------------------------------------------------------------------------------------------- |
 | `admin`    | `Volunteer.Admin`   | all application and technical administration                                                      |
-| `manager`  | `Volunteer.Manager` | operational access except DB diagnostics, SMTP, permission management, and admin mail diagnostics |
+| `manager`  | `Volunteer.Manager` | event and volunteer operations, mail templates and their delivery modes, outbox preview and individual delivery |
 | `checkin`  | `Volunteer.CheckIn` | event check-in, QR scan, check-in/check-out                                                       |
 | `police`   | `Volunteer.Police`  | reserved; no current routes                                                                       |
+
+Every new admin route must admit the database-mapped `admin` permission on its own.
+Mail diagnostics, test delivery, SMTP settings, transport selection and batch delivery require `admin`.
+Managers can retry one eligible outbox entry at a time.
 
 Administrators manage mappings at `/admin/permissions`. A permission may match any of:
 
@@ -582,7 +586,7 @@ pg_restore -d volunteer_restore_test volunteer.dump
 | `/debug/db`          | safe database status                       | `DEBUG=true` only |
 | `/debug/easyauth`    | safe EasyAuth diagnostics                  | `DEBUG=true` only |
 | `/debug/oidc`        | safe OIDC diagnostics                      | `DEBUG=true` only |
-| `/debug/mail`        | safe mail configuration flags              | `DEBUG=true` only |
+| `/debug/mail`        | safe mail configuration flags              | admin and `DEBUG=true` |
 
 Debug endpoints return `404` when `DEBUG=false`. They never expose database URLs, client secrets, access/ID/refresh tokens, Graph bearer tokens, raw authorization responses, or a full environment dump.
 

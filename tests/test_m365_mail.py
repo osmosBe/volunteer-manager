@@ -16,6 +16,7 @@ from app.mail.service import MailService, mail_diagnostics
 from app.mail.tokens import GraphAuthenticationError, GraphTokenProvider
 from app.main import app
 from app.models import AuditLog
+from app.services.permissions import PermissionRepository, bootstrap_permissions
 
 
 class StaticTokenProvider(GraphTokenProvider):
@@ -306,7 +307,7 @@ def test_mail_diagnostics_never_exposes_secrets_or_tokens():
     assert "access_token" not in serialized
 
 
-def test_admin_mail_routes_require_admin_or_manager_permission(monkeypatch):
+def test_admin_mail_routes_require_admin_permission(monkeypatch):
     monkeypatch.setenv("AUTH_MODE", "easyauth")
     get_settings.cache_clear()
     try:
@@ -384,6 +385,10 @@ def test_admin_test_mail_sends_and_writes_minimal_audit(monkeypatch, tmp_path):
     engine = create_database_engine(f"sqlite:///{tmp_path / 'admin-mail.db'}")
     Base.metadata.create_all(engine)
     Session = sessionmaker(bind=engine)
+    with Session() as db:
+        bootstrap_permissions(db)
+        PermissionRepository(db).add_mapping("admin", "email", "admin@example.org")
+        db.commit()
     service = MailService(
         ConsoleMailProvider(), sender=MailRecipient(email="sender@example.org")
     )
@@ -394,12 +399,18 @@ def test_admin_test_mail_sends_and_writes_minimal_audit(monkeypatch, tmp_path):
 
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[require_mail_service] = lambda: service
+    monkeypatch.setenv("AUTH_MODE", "easyauth")
     monkeypatch.setenv("MAIL_FROM_ADDRESS", "sender@example.org")
     monkeypatch.setenv("ENVIRONMENT", "test")
     get_settings.cache_clear()
     try:
-        response = TestClient(app, headers={"Sec-Fetch-Site": "same-origin"}).post(
-            "/admin/mail/test", data={"recipient": "explicit@example.org"}
+        response = TestClient(app).post(
+            "/admin/mail/test",
+            headers={
+                "Sec-Fetch-Site": "same-origin",
+                "x-ms-client-principal-name": "admin@example.org",
+            },
+            data={"recipient": "explicit@example.org"},
         )
         assert response.status_code == 200
         assert "Test email accepted by console" in response.text

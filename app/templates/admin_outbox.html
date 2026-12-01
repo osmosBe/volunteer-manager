@@ -2,7 +2,13 @@
 {% block content %}
   <div class="d-flex justify-content-between align-items-center">
     <h1>Outbox</h1>
-    <div><a class="btn btn-outline-primary" href="/admin/einstellungen/mail-templates">Mailflow & Vorlagen</a> <a class="btn btn-outline-primary" href="/admin/einstellungen/smtp">SMTP</a></div>
+    <div>
+      <a class="btn btn-outline-primary" href="/admin/einstellungen/mail-templates">Mailflow & Vorlagen</a>
+      {% if can_administer %}
+        <a class="btn btn-outline-primary" href="/admin/mail">Mail-Test</a>
+        <a class="btn btn-outline-primary" href="/admin/einstellungen/smtp">SMTP</a>
+      {% endif %}
+    </div>
   </div>
   <p>Versandweg: <strong>{{ 'Microsoft Graph' if transport == 'graph' else 'SMTP' }}</strong> · {{ 'einsatzbereit' if transport_ready else 'Konfiguration prüfen' }}</p>
   {% if can_administer %}
