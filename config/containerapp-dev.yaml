@@ -17,6 +17,8 @@ properties:
         env:
           - name: APP_NAME
             value: Volunteer Manager
+          - name: APP_BASE_URL
+            value: https://<PUBLIC_DEV_HOST>
           - name: DATABASE_URL
             secretRef: database-url
           - name: MAIL_PROVIDER
