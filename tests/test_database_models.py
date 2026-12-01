@@ -372,6 +372,13 @@ def test_deployment_uses_fixed_database_job_entrypoint():
     workflow = (
         Path(__file__).parents[1] / ".github/workflows/deploy-dev.yml"
     ).read_text(encoding="utf-8")
+    build = workflow.index("- name: Build and push tested image")
+    migrate = workflow.index("- name: Run database deployment job")
+    release = workflow.index("- name: Release migrated DEV image and configuration")
+    health = workflow.index("- name: Verify migration and DEV health")
+    assert build < migrate < release < health
+    assert '--image "$DEPLOY_IMAGE"' in workflow[migrate:release]
+    assert '--image "$DEPLOY_IMAGE"' in workflow[release:health]
     migration_job = (
         Path(__file__).parents[1] / "infra/modules/migration-job.bicep"
     ).read_text(encoding="utf-8")
