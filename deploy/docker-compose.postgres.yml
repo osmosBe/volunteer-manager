@@ -28,6 +28,7 @@ services:
       # reserved characters in passwords cannot be safely interpolated into a URL.
       DATABASE_URL: "${DATABASE_URL:?Set DATABASE_URL with host postgres in .env}"
       APP_BASE_URL: "${APP_BASE_URL:-http://localhost:8000}"
+      MAIL_LINK_ALLOWED_HOSTS: "${MAIL_LINK_ALLOWED_HOSTS:-}"
       ENVIRONMENT: "production"
       ALLOW_INSECURE_AUTH: "${ALLOW_INSECURE_AUTH:-false}"
       AUTH_MODE: "${AUTH_MODE:-oidc}"

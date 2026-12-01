@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
+from app.config.settings import get_settings
 from app.database.base import Base
 from app.database.session import create_database_engine
 from app.models import (
@@ -20,6 +21,7 @@ from app.models import (
     VolunteerStatus,
 )
 from app.services.admin import anonymize_volunteer
+from app.services.mail_links import set_mail_origin
 from app.services.registrations import (
     RegistrationData,
     RegistrationError,
@@ -342,9 +344,11 @@ def test_update_registration_replaces_shifts_and_updates_contact_data(db):
     assert by_kind["email_changed_verification"].delivery_mode == "automatic"
 
 
-def test_email_change_keeps_registration_and_assignment_confirmed(db):
+def test_email_change_keeps_registration_and_assignment_confirmed(db, monkeypatch):
     event, first, _ = make_event_and_shifts(db)
     result = create_registration(db, event, registration_data(), [first.id])
+    monkeypatch.setattr(get_settings(), "mail_link_allowed_hosts", ["join.example.org"])
+    set_mail_origin(db, "https://join.example.org")
     result.volunteer.status = VolunteerStatus.assigned
     result.volunteer.email_verified_at = datetime.now(timezone.utc)
     db.commit()
@@ -359,6 +363,10 @@ def test_email_change_keeps_registration_and_assignment_confirmed(db):
     assert assignments[0].assignment_status == AssignmentStatus.confirmed
     assert result.volunteer.status == VolunteerStatus.assigned
     assert result.volunteer.email_verified_at is None
+    changed = db.scalars(
+        select(OutboxMessage).where(OutboxMessage.kind == "email_changed_verification")
+    ).one()
+    assert "https://join.example.org/anmeldung/email-bestaetigen/" in changed.body
 
 
 def test_update_registration_revives_a_cancelled_assignment(db):

@@ -15,7 +15,6 @@ from secrets import token_urlsafe
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
-from app.config.settings import get_settings
 from app.database.session import lock_for_update, reserve_sqlite_writer
 from app.models import (
     AgeGroup,
@@ -32,6 +31,7 @@ from app.models import (
 )
 from app.models.core import utcnow
 from app.services.email_addresses import EmailAddressError, validate_email_address
+from app.services.mail_links import mail_link_base_url
 from app.services.mail_templates import queue_templated_mail
 from app.services.volunteers import deterministic_email_hash
 
@@ -352,7 +352,7 @@ def create_registration(
         for shift in shifts
     )
     db.add_all(assignments)
-    base_url = get_settings().app_base_url.rstrip("/")
+    base_url = mail_link_base_url(db)
     queue_templated_mail(
         db,
         volunteer,
@@ -491,7 +491,7 @@ def update_registration(
             "email_changed_verification",
             {
                 "verification_url": (
-                    f"{get_settings().app_base_url.rstrip('/')}/anmeldung/"
+                    f"{mail_link_base_url(db)}/anmeldung/"
                     f"email-bestaetigen/{verification_token}"
                 )
             },

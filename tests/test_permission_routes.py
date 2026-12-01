@@ -2,6 +2,7 @@ import base64
 import json
 import os
 import subprocess
+from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Thread
 
@@ -9,14 +10,16 @@ import pytest
 from fastapi import Request
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
-from app.config.settings import get_settings
+from app.config.settings import Settings, get_settings
 from app.database.base import Base
 from app.database.session import create_database_engine, get_db
 from app.main import app
 from app.models import AuditLog, MailTemplate, OutboxMessage, SMTPConfiguration
+from app.services.mail_links import mail_link_base_url
 from app.services.permissions import PermissionRepository, bootstrap_permissions
 from tests.test_mail_delivery import FakeSMTP, add_message
 
@@ -502,3 +505,94 @@ def test_native_outbox_form_supplies_its_origin(permission_app, tmp_path):
         finally:
             server.shutdown()
             thread.join()
+
+
+class _MailDomainOptions(HTMLParser):
+    def __init__(self, page):
+        super().__init__()
+        self.values = {}
+        self.in_select = False
+        self.feed(page)
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if tag == "select":
+            self.in_select = attributes.get("id") == "mail-origin"
+        elif tag == "option" and self.in_select:
+            self.values[attributes["value"]] = "selected" in attributes
+
+    def handle_endtag(self, tag):
+        if tag == "select":
+            self.in_select = False
+
+
+def test_only_admin_selects_an_approved_mail_domain(permission_app, monkeypatch):
+    client, session_factory = permission_app
+    monkeypatch.setenv(
+        "MAIL_LINK_ALLOWED_HOSTS", "Join.example.org, events.example.org"
+    )
+    monkeypatch.setenv("APP_BASE_URL", "https://app.example.org/")
+    get_settings.cache_clear()
+    admin = _role_header("Volunteer.Admin")
+    manager = _role_header("Volunteer.Manager")
+    path = "/admin/outbox/mail-domain"
+    alias = "https://join.example.org"
+    assert path not in client.get("/admin/outbox", headers=manager).text
+    page = client.get("/admin/outbox", headers=admin)
+    assert _MailDomainOptions(page.text).values == {
+        "default": True,
+        alias: False,
+        "https://events.example.org": False,
+    }
+    for headers, origin, status in (
+        (manager, alias, 403),
+        (admin, "https://unlisted.example.org", 422),
+        (admin, alias, 303),
+    ):
+        response = client.post(
+            path, headers=headers, data={"origin": origin}, follow_redirects=False
+        )
+        assert response.status_code == status
+    response = client.post(
+        "/admin/outbox/versandweg",
+        headers=admin,
+        data={"transport": "smtp"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    page = client.get("/admin/outbox", headers=admin)
+    assert _MailDomainOptions(page.text).values == {
+        "default": False,
+        alias: True,
+        "https://events.example.org": False,
+    }
+    with session_factory() as db:
+        assert mail_link_base_url(db) == alias
+        assert (
+            list(db.scalars(select(AuditLog.action))).count(
+                "outbox.mail_origin_changed"
+            )
+            == 1
+        )
+    monkeypatch.delenv("MAIL_LINK_ALLOWED_HOSTS")
+    get_settings.cache_clear()
+    with session_factory() as db:
+        assert mail_link_base_url(db) == "https://app.example.org"
+    page = client.get("/admin/outbox", headers=admin)
+    assert _MailDomainOptions(page.text).values == {"default": True}
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "*.example.org",
+        "https://join.example.org",
+        "join.example.org/path",
+        "join.example.org:443",
+        "127.0.0.1",
+        "localhost",
+    ],
+)
+def test_mail_domain_configuration_requires_exact_dns_names(host):
+    with pytest.raises(ValidationError, match="exact DNS hostnames"):
+        Settings(mail_link_allowed_hosts=[host])

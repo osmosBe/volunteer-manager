@@ -1,7 +1,8 @@
+import re
 from functools import lru_cache
 from typing import Annotated, Any, Literal
 
-from pydantic import BeforeValidator, Field, SecretStr, model_validator
+from pydantic import BeforeValidator, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
@@ -53,6 +54,7 @@ class Settings(BaseSettings):
     demo_mode: bool = False
 
     app_base_url: str = "http://localhost:8000"
+    mail_link_allowed_hosts: CsvList = Field(default_factory=list)
     auth_mode: AuthMode = "disabled"
     allow_insecure_auth: bool = False
     debug: bool = False
@@ -82,6 +84,21 @@ class Settings(BaseSettings):
     m365_auth_mode: Literal["client_secret", "managed_identity"] = "client_secret"
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
+
+    @field_validator("mail_link_allowed_hosts")
+    @classmethod
+    def validate_mail_link_hosts(cls, hosts: list[str]) -> list[str]:
+        label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+        dns_name = rf"(?:{label}\.)+[a-z](?:[a-z0-9-]{{0,61}}[a-z0-9])?"
+        hosts = list(dict.fromkeys(host.lower() for host in hosts))
+        for host in hosts:
+            if (
+                not re.fullmatch(dns_name, host)
+                or len("https://" + host) > 255
+                or host.endswith(".localhost")
+            ):
+                raise ValueError("MAIL_LINK_ALLOWED_HOSTS requires exact DNS hostnames")
+        return hosts
 
     @model_validator(mode="after")
     def validate_auth_configuration(self) -> "Settings":

@@ -91,6 +91,11 @@ from app.services.mail_delivery import (
     smtp_password_configured,
     transport_available,
 )
+from app.services.mail_links import (
+    approved_mail_origins,
+    selected_mail_origin,
+    set_mail_origin,
+)
 from app.services.mail_templates import (
     DELIVERY_MODES,
     ensure_mail_templates,
@@ -2054,6 +2059,11 @@ def outbox_preview(
             "transport_ready": transport_available(db, transport),
             "graph_ready": transport_available(db, "graph"),
             "can_administer": can_administer,
+            "app_base_url": get_settings().app_base_url.rstrip("/"),
+            "mail_origins": approved_mail_origins() if can_administer else [],
+            "selected_mail_origin": (
+                selected_mail_origin(db) if can_administer else None
+            ),
             "batch_ids": next_outbox_batch(db) if can_administer else [],
             "batch_feedback": request.session.pop("outbox_batch", None),
             "mail_templates": ensure_mail_templates(db),
@@ -2110,6 +2120,29 @@ def change_outbox_transport(
         entity_id=1,
         actor=admin_user.user_id,
         changes={"transport": transport},
+    )
+    db.commit()
+    return RedirectResponse(url="/admin/outbox", status_code=303)
+
+
+@app.post("/admin/outbox/mail-domain", tags=["admin"])
+def change_mail_origin(
+    origin: Annotated[str, Form()],
+    db: Session = db_dependency,
+    admin_user=strict_admin_dependency,
+):
+    selected = None if origin == "default" else origin
+    try:
+        set_mail_origin(db, selected)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    record_audit(
+        db,
+        action="outbox.mail_origin_changed",
+        actor=admin_user.user_id,
+        entity_type="outbox",
+        entity_id=1,
+        changes={"origin": selected},
     )
     db.commit()
     return RedirectResponse(url="/admin/outbox", status_code=303)

@@ -19,6 +19,8 @@ properties:
             value: Volunteer Manager
           - name: APP_BASE_URL
             value: https://<PUBLIC_DEV_HOST>
+          - name: MAIL_LINK_ALLOWED_HOSTS
+            value: ""
           - name: DATABASE_URL
             secretRef: database-url
           - name: MAIL_PROVIDER

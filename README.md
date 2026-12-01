@@ -108,8 +108,19 @@ Verification and registration-management links use the application's external
 `APP_BASE_URL` when the message is queued. Azure DEV deploys the URL from the
 GitHub development environment into the running Container App. For self-hosting,
 set `APP_BASE_URL` to the public HTTPS address in the deployment environment.
-Changing it affects newly generated messages. Retrying an existing outbox entry
-sends the text that was originally saved.
+To offer another domain, first bind its DNS name and TLS certificate to the
+same deployment. Add its exact hostname to `MAIL_LINK_ALLOWED_HOSTS` in the
+GitHub `development` environment or in the self-hosted environment and redeploy.
+This optional comma-separated list accepts names such as
+`anmeldung.example.org,events.example.org`. Under **Admin → Outbox → Domain
+für Links in neuen E-Mails**, administrators can select one of these HTTPS
+addresses or return to **App-Adresse**. Removing a name from the deployed
+list makes the app fall back to `APP_BASE_URL` until another approved address
+is selected or the name is approved again. Login continues to use `APP_BASE_URL`.
+
+The selection applies when a message is created. Retrying an existing outbox
+entry sends the text that was originally saved. Keep previously used domains
+reachable for the lifetime of links already sent.
 
 New workflow events still trigger eligible automatic messages for that person.
 For an existing backlog, open **Outbox** and explicitly submit the displayed
