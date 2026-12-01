@@ -147,6 +147,7 @@ jobs:
         env:
           CONFIG_DEMO_MODE: ${{ vars.DEMO_MODE }}
           CONFIG_APP_NAME: ${{ vars.APP_NAME }}
+          CONFIG_MAIL_LINK_HOSTS: ${{ vars.MAIL_LINK_ALLOWED_HOSTS }}
           CONFIG_MAIL_FROM_NAME: ${{ vars.MAIL_FROM_NAME }}
         run: |
           case "$CONFIG_DEMO_MODE" in
@@ -167,6 +168,7 @@ jobs:
             --name "$CONTAINER_APP_NAME" \
             --resource-group "$RESOURCE_GROUP" \
             --set-env-vars "DEMO_MODE=$demo_mode" "APP_NAME=$app_name" "MAIL_FROM_NAME=$mail_from_name" "APP_BASE_URL=$DEV_APP_URL" \
+              "MAIL_LINK_ALLOWED_HOSTS=$CONFIG_MAIL_LINK_HOSTS" \
             --output none
           echo "DEPLOYED_DEMO_MODE=$demo_mode" >> "$GITHUB_ENV"
           echo "DEPLOYED_APP_NAME=$app_name" >> "$GITHUB_ENV"

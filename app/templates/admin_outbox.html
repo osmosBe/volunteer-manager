@@ -12,6 +12,16 @@
   </div>
   <p>Versandweg: <strong>{{ 'Microsoft Graph' if transport == 'graph' else 'SMTP' }}</strong> · {{ 'einsatzbereit' if transport_ready else 'Konfiguration prüfen' }}</p>
   {% if can_administer %}
+    <form method="post" action="/admin/outbox/mail-domain" class="mb-3">
+      <label for="mail-origin">Domain für Links in neuen E-Mails</label>
+      <select id="mail-origin" name="origin">
+        <option value="default" {% if not selected_mail_origin %}selected{% endif %}>App-Adresse ({{ app_base_url }})</option>
+        {% for origin in mail_origins %}
+          <option value="{{ origin }}" {% if origin == selected_mail_origin %}selected{% endif %}>{{ origin }}</option>
+        {% endfor %}
+      </select>
+      <button class="btn btn-outline-primary">Mail-Domain speichern</button>
+    </form>
     <form method="post" action="/admin/outbox/versandweg" class="mb-3">
       <label for="transport">Versandweg auswählen</label>
       <select id="transport" name="transport">

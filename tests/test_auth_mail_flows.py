@@ -53,8 +53,18 @@ def local_app(monkeypatch, tmp_path):
         get_settings.cache_clear()
 
 
-def test_registration_verification_through_smtp_retry(local_app, monkeypatch):
+@pytest.mark.parametrize("origin", ["default", "https://join.example.org"])
+def test_registration_verification_through_smtp_retry(local_app, monkeypatch, origin):
     client, session_factory = local_app
+    monkeypatch.setenv("MAIL_LINK_ALLOWED_HOSTS", "join.example.org")
+    get_settings.cache_clear()
+    headers = _role_header("Volunteer.Admin")
+    domain_path = "/admin/outbox/mail-domain"
+    selection = client.post(
+        domain_path, headers=headers, data={"origin": origin}, follow_redirects=False
+    )
+    assert selection.status_code == 303
+    expected_base = get_settings().app_base_url if origin == "default" else origin
     delivered = []
 
     class OfflineSMTP(FakeSMTP):
@@ -104,7 +114,7 @@ def test_registration_verification_through_smtp_retry(local_app, monkeypatch):
         follow_redirects=False,
     )
     assert response.status_code == 303
-    expected_edit_url = "https://volunteer.example.org" + response.headers["location"]
+    expected_edit_url = expected_base + response.headers["location"]
     with session_factory() as db:
         queued = db.scalars(select(OutboxMessage)).one()
         assert queued.kind == "email_verification"
@@ -117,7 +127,10 @@ def test_registration_verification_through_smtp_retry(local_app, monkeypatch):
     monkeypatch.setattr("app.services.mail_delivery.smtplib.SMTP", FakeSMTP)
     monkeypatch.setattr(FakeSMTP, "sent_messages", delivered)
     send_path = f"/admin/outbox/{message_id}/senden"
-    headers = _role_header("Volunteer.Admin")
+    reset = client.post(
+        domain_path, headers=headers, data={"origin": "default"}, follow_redirects=False
+    )
+    assert reset.status_code == 303
     retry = client.post(send_path, headers=headers, follow_redirects=False)
     assert retry.status_code == 303
     duplicate = client.post(send_path, headers=headers, follow_redirects=False)
@@ -129,7 +142,7 @@ def test_registration_verification_through_smtp_retry(local_app, monkeypatch):
     (verification_url,) = (
         line
         for line in mail.get_content().splitlines()
-        if line.startswith("https://volunteer.example.org/anmeldung/email-bestaetigen/")
+        if line.startswith(f"{expected_base}/anmeldung/email-bestaetigen/")
     )
     with session_factory() as db:
         queued = db.get(OutboxMessage, message_id)

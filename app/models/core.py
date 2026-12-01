@@ -542,6 +542,7 @@ class OutboxSettings(Base):
     )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     transport: Mapped[str] = mapped_column(String(20), nullable=False)
+    mail_link_origin: Mapped[str | None] = mapped_column(String(255))
 
 
 class SMTPConfiguration(TimestampMixin, Base):
