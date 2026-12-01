@@ -150,14 +150,18 @@ async def apply_response_defaults(request: Request, call_next):
     request.state.app_name = settings.app_name
     request.state.demo_mode = settings.demo_mode
     response = await call_next(request)
-    response.headers.setdefault("Referrer-Policy", "no-referrer")
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Content-Security-Policy", "frame-ancestors 'self'")
     route = request.scope.get("route")
     route_path = getattr(route, "path", request.url.path)
+    is_admin = route_path == "/admin" or route_path.startswith("/admin/")
+    # EasyAuth checks browser form origins before the application sees the POST.
+    response.headers.setdefault(
+        "Referrer-Policy", "same-origin" if is_admin else "no-referrer"
+    )
     if (
-        route_path == "/admin"
-        or route_path.startswith(("/admin/", "/anmeldung/", "/auth/"))
+        is_admin
+        or route_path.startswith(("/anmeldung/", "/auth/"))
         or route_path.endswith("/anmeldung")
     ):
         response.headers["Cache-Control"] = "no-store"
@@ -2554,7 +2558,7 @@ def admin_database_status(
 
 
 @app.get("/debug/easyauth", tags=["debug"])
-def debug_easyauth(request: Request):
+def debug_easyauth(request: Request, db: Session = db_dependency):
     settings = get_settings()
     if not settings.debug:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
@@ -2570,11 +2574,16 @@ def debug_easyauth(request: Request):
             "groups": user.groups if user else [],
             "claims": user.claims if user else [],
             "auth_mode": settings.auth_mode,
-            "permissions_summary": {
-                name: has_permission(user, name, settings)
-                for name in permission_names(settings)
-            },
-        }
+            "permissions_summary": (
+                {
+                    name: has_permission(user, name, settings, db=db)
+                    for name in permission_names(db)
+                }
+                if user
+                else {}
+            ),
+        },
+        headers={"Cache-Control": "no-store"},
     )
 
 

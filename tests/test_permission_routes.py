@@ -1,5 +1,9 @@
 import base64
 import json
+import os
+import subprocess
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Event, Thread
 
 import pytest
 from fastapi import Request
@@ -204,6 +208,12 @@ def test_route_permission_matrix(permission_app):
     manager = _role_header("Volunteer.Manager")
     checkin = _role_header("Volunteer.CheckIn")
     police = _role_header("Volunteer.Police")
+
+    for path in ("/admin/outbox", "/admin/permissions"):
+        page = client.get(path, headers=admin)
+        assert page.headers["referrer-policy"] == "same-origin"
+        assert page.headers["cache-control"] == "no-store"
+    assert client.get("/").headers["referrer-policy"] == "no-referrer"
 
     for path in (
         "/admin",
@@ -425,3 +435,70 @@ def test_debug_mail_requires_administration_even_in_debug_mode(
         client.get("/debug/mail", headers=_role_header("Volunteer.Admin")).status_code
         == 200
     )
+
+
+def test_native_outbox_form_supplies_its_origin(permission_app, tmp_path):
+    browser = os.environ.get("FORM_TEST_BROWSER")
+    if not browser:
+        pytest.skip("Set FORM_TEST_BROWSER to a Chrome executable for the browser test")
+
+    client, _ = permission_app
+    page = client.get("/admin/outbox", headers=_role_header("Volunteer.Admin"))
+    assert page.status_code == 200
+    submit_path = "/admin/outbox/versandweg"
+    assert f'action="{submit_path}"' in page.text
+    # Serve the rendered form over loopback. The receiving endpoint only records
+    # the browser's headers; it has no connection to a database or mail provider.
+    html = page.text.replace(
+        "</body>",
+        f"""<script>document.querySelector('form[action="{submit_path}"]').requestSubmit()</script></body>""",
+    ).encode()
+    submitted = Event()
+    observed = {}
+
+    class FormServer(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path != "/admin/outbox":
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Referrer-Policy", page.headers["referrer-policy"])
+            self.end_headers()
+            self.wfile.write(html)
+
+        def do_POST(self):
+            if self.path != submit_path:
+                self.send_error(404)
+                return
+            observed.update({k: self.headers.get(k) for k in ("Origin", "Referer")})
+            self.send_response(204)
+            self.end_headers()
+            submitted.set()
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), FormServer) as server:
+        origin = f"http://127.0.0.1:{server.server_port}"
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            with subprocess.Popen(
+                [
+                    browser,
+                    "--headless",
+                    "--no-sandbox",
+                    "--disable-background-networking",
+                    f"--user-data-dir={tmp_path / 'browser'}",
+                    f"{origin}/admin/outbox",
+                ]
+            ) as process:
+                try:
+                    assert submitted.wait(30), "Browser did not submit the form"
+                    assert observed == {
+                        "Origin": origin,
+                        "Referer": f"{origin}/admin/outbox",
+                    }
+                finally:
+                    process.terminate()
+        finally:
+            server.shutdown()
+            thread.join()

@@ -22,6 +22,8 @@ jobs:
       - name: Format check
         run: black --check .
       - name: Test
+        env:
+          FORM_TEST_BROWSER: /usr/bin/google-chrome
         run: pytest
       - name: Verify Alembic migrations are repeatable
         run: |

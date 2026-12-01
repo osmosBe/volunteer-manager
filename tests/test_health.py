@@ -11,6 +11,7 @@ from app.config.settings import get_settings, parse_csv_env
 from app.database.base import Base
 from app.database.session import create_database_engine, get_db
 from app.main import app
+from app.services.permissions import bootstrap_permissions
 
 
 def _set_auth_env(monkeypatch, auth_mode: str, debug: bool = False) -> None:
@@ -254,14 +255,26 @@ def test_admin_db_checks_permission_before_diagnostics(monkeypatch) -> None:
     assert response.status_code == 401
 
 
-def test_debug_easyauth_returns_sanitized_data_when_debug_true(monkeypatch) -> None:
+def test_debug_easyauth_returns_sanitized_data_when_debug_true(
+    monkeypatch, tmp_path
+) -> None:
     _set_auth_env(monkeypatch, "easyauth", debug=True)
+    database_url = f"sqlite:///{tmp_path / 'debug.db'}"
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    get_settings.cache_clear()
+    engine = create_database_engine(database_url)
+    Base.metadata.create_all(engine)
+    with sessionmaker(bind=engine)() as db:
+        bootstrap_permissions(db)
+        db.commit()
+    engine.dispose()
     client = TestClient(app)
     header = _principal_header(
         {
             "claims": [
                 {"typ": "name", "val": "Admin User"},
                 {"typ": "preferred_username", "val": "secret-admin@example.org"},
+                {"typ": "roles", "val": "Volunteer.Admin"},
                 {"typ": "access_token", "val": "super-secret-token"},
             ],
         }
@@ -271,16 +284,22 @@ def test_debug_easyauth_returns_sanitized_data_when_debug_true(monkeypatch) -> N
 
     assert response.status_code == 200
     body = response.json()
+    assert response.headers["cache-control"] == "no-store"
     assert body == {
         "authenticated": True,
         "name": "Admin User",
         "email": "secret-admin@example.org",
         "user_id": "",
-        "roles": [],
+        "roles": ["Volunteer.Admin"],
         "groups": [],
-        "claims": ["name", "preferred_username", "access_token"],
+        "claims": ["name", "preferred_username", "roles", "access_token"],
         "auth_mode": "easyauth",
-        "permissions_summary": {},
+        "permissions_summary": {
+            "admin": True,
+            "manager": False,
+            "checkin": False,
+            "police": False,
+        },
     }
     assert "super-secret-token" not in response.text
     assert header not in response.text
