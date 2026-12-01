@@ -191,6 +191,8 @@ def reject_volunteer(
     previous_status = volunteer.status
     volunteer.status = VolunteerStatus.rejected
     volunteer.edit_token_revoked_at = utcnow()
+    volunteer.edit_recovery_hash = None
+    volunteer.edit_recovery_requested_at = None
     for assignment in volunteer.assignments:
         if assignment.assignment_status not in {
             AssignmentStatus.cancelled,
@@ -259,6 +261,8 @@ def anonymize_volunteer(db: Session, volunteer: Volunteer) -> Volunteer:
     volunteer.internal_note = None
     volunteer.edit_token_hash = None
     volunteer.edit_token_revoked_at = utcnow()
+    volunteer.edit_recovery_hash = None
+    volunteer.edit_recovery_requested_at = None
     volunteer.anonymized_at = utcnow()
     volunteer.status = VolunteerStatus.deleted_operational_data
     volunteer.custom_fields.clear()

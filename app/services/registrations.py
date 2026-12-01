@@ -34,7 +34,7 @@ from app.services.email_addresses import EmailAddressError, validate_email_addre
 from app.services.mail_links import mail_link_base_url
 from app.services.mail_templates import queue_templated_mail
 from app.services.shift_capacity import ACTIVE_ASSIGNMENT_STATUSES, available_places
-from app.services.volunteers import deterministic_email_hash
+from app.services.volunteers import deterministic_email_hash, event_email_in_use
 
 
 class RegistrationError(ValueError):
@@ -43,6 +43,10 @@ class RegistrationError(ValueError):
     def __init__(self, message: str, field_name: str | None = None):
         super().__init__(message)
         self.field_name = field_name
+
+
+class DuplicateRegistration(RegistrationError):
+    """An event registration already uses this address."""
 
 
 EMAIL_VERIFICATION_TTL = timedelta(hours=72)
@@ -80,6 +84,7 @@ class RegistrationResult:
     volunteer: Volunteer
     assignments: tuple[ShiftAssignment, ...]
     edit_token: str
+    verification_message: OutboxMessage | None
 
 
 def _validate_contact_field_lengths(data: RegistrationData) -> None:
@@ -264,8 +269,7 @@ def create_registration(
 ) -> RegistrationResult:
     """Persist a public registration and return its one-time edit token.
 
-    An email address is intentionally not used to look up existing people:
-    knowing an address must never grant access to someone else's information.
+    The normalized address identifies an event registration. Access requires its token.
     """
     if not data.contact_consent:
         raise RegistrationError(
@@ -282,15 +286,18 @@ def create_registration(
     _validate_contact_field_lengths(data)
 
     reserve_sqlite_writer(db)
-    _validate_event_is_open(event)
-    shifts = _selected_shifts(db, event, shift_ids)
-    age_group = validate_participant_age(event, shifts, data.birth_date)
-    statuses = {shift.id: _assignment_status(db, shift) for shift in shifts}
-    edit_token = token_urlsafe(32)
     try:
         email = validate_email_address(data.email)
     except EmailAddressError as exc:
         raise RegistrationError(str(exc), "email") from exc
+    duplicate = event_email_in_use(db, event, email)
+    _validate_event_is_open(event)
+    shifts = _selected_shifts(db, event, shift_ids)
+    age_group = validate_participant_age(event, shifts, data.birth_date)
+    statuses = {shift.id: _assignment_status(db, shift) for shift in shifts}
+    if duplicate:
+        raise DuplicateRegistration("Anmeldung bereits erfasst.")
+    edit_token = token_urlsafe(32)
     volunteer = Volunteer(
         event=event,
         first_name=data.first_name.strip(),
@@ -335,7 +342,7 @@ def create_registration(
     )
     db.add_all(assignments)
     base_url = mail_link_base_url(db)
-    queue_templated_mail(
+    verification_message = queue_templated_mail(
         db,
         volunteer,
         "email_verification",
@@ -348,7 +355,7 @@ def create_registration(
     )
     db.commit()
     db.refresh(volunteer)
-    return RegistrationResult(volunteer, assignments, edit_token)
+    return RegistrationResult(volunteer, assignments, edit_token, verification_message)
 
 
 def get_volunteer_by_edit_token(db: Session, token: str) -> Volunteer | None:
@@ -386,6 +393,15 @@ def update_registration(
     event = db.get(Event, volunteer.event_id)
     if event is None:
         raise RegistrationError("Die Veranstaltung wurde nicht gefunden.")
+    try:
+        email = validate_email_address(data.email)
+    except EmailAddressError as exc:
+        raise RegistrationError(str(exc), "email") from exc
+    previous_email = volunteer.email_normalized
+    if email != previous_email and event_email_in_use(db, event, email):
+        raise RegistrationError(
+            "Diese Adresse kann für die Änderung nicht verwendet werden.", "email"
+        )
     _validate_event_is_open(event)
     shifts = _selected_shifts(db, event, shift_ids)
     age_group = validate_participant_age(event, shifts, data.birth_date)
@@ -434,11 +450,6 @@ def update_registration(
         db.add(assignment)
         assignments.append(assignment)
 
-    previous_email = volunteer.email_normalized
-    try:
-        email = validate_email_address(data.email)
-    except EmailAddressError as exc:
-        raise RegistrationError(str(exc), "email") from exc
     volunteer.first_name = data.first_name.strip()
     volunteer.last_name = data.last_name.strip()
     volunteer.email = email
@@ -454,11 +465,17 @@ def update_registration(
     volunteer.future_contact_consent = data.future_contact_consent
     queue_templated_mail(db, volunteer, "registration_updated")
     if email != previous_email:
+        volunteer.edit_recovery_hash = None
+        volunteer.edit_recovery_requested_at = None
         pending_verifications = db.scalars(
             select(OutboxMessage).where(
                 OutboxMessage.volunteer_id == volunteer.id,
                 OutboxMessage.kind.in_(
-                    ["email_verification", "email_changed_verification"]
+                    [
+                        "email_verification",
+                        "email_changed_verification",
+                        "edit_link_recovery",
+                    ]
                 ),
                 OutboxMessage.sent_at.is_(None),
             )

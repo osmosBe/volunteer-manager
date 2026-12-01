@@ -114,14 +114,21 @@ def test_registration_verification_through_smtp_retry(local_app, monkeypatch, or
         follow_redirects=False,
     )
     assert response.status_code == 303
-    expected_edit_url = expected_base + response.headers["location"]
+    assert (
+        response.headers["location"] == "/veranstaltungen/mail-test/anmeldung/eingang"
+    )
     with session_factory() as db:
         queued = db.scalars(select(OutboxMessage)).one()
         assert queued.kind == "email_verification"
         assert queued.sent_at is None
         assert queued.last_error == "SMTPDataError"
         assert queued.attempted_at is None
-        assert expected_edit_url in queued.body.splitlines()
+        (expected_edit_url,) = (
+            line
+            for line in queued.body.splitlines()
+            if line.startswith(f"{expected_base}/anmeldung/")
+            and line.endswith("/bestaetigung")
+        )
         message_id = queued.id
 
     monkeypatch.setattr("app.services.mail_delivery.smtplib.SMTP", FakeSMTP)
@@ -193,3 +200,91 @@ def test_oidc_session_through_login_callback_and_logout(local_app, monkeypatch):
     logout = client.get("/auth/logout", follow_redirects=False)
     assert logout.headers["location"] == "/"
     assert client.get("/admin/permissions").status_code == 401
+
+
+def test_private_receipt_and_explicit_mailbox_recovery(local_app, monkeypatch):
+    client, sessions = local_app
+    delivered = []
+    monkeypatch.setattr("app.services.mail_delivery.smtplib.SMTP", FakeSMTP)
+    monkeypatch.setattr(FakeSMTP, "sent_messages", delivered)
+    with sessions.begin() as db:
+        event = Event(
+            name="Linktest",
+            slug="linktest",
+            is_public=True,
+            status=EventStatus.registration_open,
+        )
+        start = datetime.now(timezone.utc) + timedelta(days=1)
+        shift = Shift(
+            event=event,
+            title="Info",
+            starts_at=start,
+            ends_at=start + timedelta(hours=1),
+            needed_count=3,
+            status=ShiftStatus.open,
+        )
+        db.add_all(
+            [
+                shift,
+                SMTPConfiguration(
+                    host="smtp.example.org",
+                    from_email="sender@example.org",
+                    enabled=True,
+                ),
+            ]
+        )
+        db.flush()
+        shift_id = shift.id
+
+    form = {
+        "first_name": "Alex",
+        "last_name": "Beispiel",
+        "email": "alex@example.org",
+        "birth_date": "1990-01-01",
+        "contact_consent": "true",
+        "shift_ids": str(shift_id),
+    }
+    registration = "/veranstaltungen/linktest/anmeldung"
+    first = client.post(registration, data=form, follow_redirects=False)
+    duplicate = client.post(
+        registration,
+        data={**form, "email": "  Alex@Example.org  ", "first_name": "Anderer"},
+        follow_redirects=False,
+    )
+    assert first.status_code == duplicate.status_code == 303
+    assert (
+        first.headers["location"]
+        == duplicate.headers["location"]
+        == registration + "/eingang"
+    )
+    assert len(delivered) == 1
+    (old_url,) = (
+        line
+        for line in delivered[0].get_content().splitlines()
+        if line.endswith("/bestaetigung")
+    )
+    path = "/veranstaltungen/linktest/verwaltungslink"
+    unknown = client.post(path, data={"email": "else@example.org"})
+    known = client.post(path, data={"email": form["email"]})
+    again = client.post(path, data={"email": form["email"]})
+    assert unknown.status_code == known.status_code == again.status_code == 200
+    assert known.text == unknown.text == again.text
+    assert len(delivered) == 2 and delivered[1]["To"] == form["email"]
+    (activation,) = (
+        line
+        for line in delivered[1].get_content().splitlines()
+        if line.startswith("https://")
+    )
+    assert activation.startswith(
+        "https://volunteer.example.org/anmeldung/verwaltungslink/"
+    )
+    assert client.get(activation).status_code == 200
+    assert client.get(old_url).status_code == 200
+    redeemed = client.post(activation, follow_redirects=False)
+    assert redeemed.status_code == 303
+    assert client.get(redeemed.headers["location"]).status_code == 200
+    assert client.get(old_url).status_code == 404
+    assert client.post(activation).status_code == 404
+    with sessions() as db:
+        volunteer = db.scalars(select(Volunteer)).one()
+        assert volunteer.first_name == "Alex" and len(volunteer.assignments) == 1

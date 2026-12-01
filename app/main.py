@@ -102,7 +102,7 @@ from app.services.mail_templates import (
     unknown_placeholders,
 )
 from app.services.qr_codes import qr_svg
-from app.services.volunteers import deterministic_email_hash
+from app.services.volunteers import deterministic_email_hash, event_email_in_use
 from app.template_engine import templates
 
 admin_dependency = Depends(require_admin_access("manager"))
@@ -167,7 +167,7 @@ async def apply_response_defaults(request: Request, call_next):
     if (
         is_admin
         or route_path.startswith(("/anmeldung/", "/auth/"))
-        or route_path.endswith("/anmeldung")
+        or route_path.endswith(("/anmeldung", "/anmeldung/eingang", "/verwaltungslink"))
     ):
         response.headers["Cache-Control"] = "no-store"
     return response
@@ -1873,12 +1873,7 @@ def create_volunteer_admin(
     except ValueError:
         parsed_age_group = AgeGroup.adult
         error = "Ungültige Altersgruppe."
-    if event and db.scalar(
-        select(Volunteer).where(
-            Volunteer.event_id == event.id,
-            Volunteer.email_normalized == normalized_email,
-        )
-    ):
+    if not error and event_email_in_use(db, event, normalized_email):
         error = "Diese E-Mail-Adresse ist für die Veranstaltung bereits vorhanden."
     if error:
         return templates.TemplateResponse(

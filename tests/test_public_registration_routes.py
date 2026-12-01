@@ -179,7 +179,20 @@ def test_public_registration_and_cancellation_flow(tmp_path):
         )
         assert response.status_code == 303
         assert response.headers["cache-control"] == "no-store"
-        confirmation_url = response.headers["location"]
+        assert (
+            response.headers["location"]
+            == "/veranstaltungen/volunteer-test/anmeldung/eingang"
+        )
+        receipt = client.get(response.headers["location"])
+        assert "Verwaltungslink erneut anfordern" in receipt.text
+        assert "/bestaetigung" not in receipt.text and "Infopoint" not in receipt.text
+        with Session() as db:
+            queued = db.scalars(
+                select(OutboxMessage).where(OutboxMessage.kind == "email_verification")
+            ).one()
+            confirmation_url = re.search(
+                r"(/anmeldung/[A-Za-z0-9_-]+/bestaetigung)", queued.body
+            ).group(1)
         confirmation = client.get(confirmation_url)
         assert confirmation.status_code == 200
         assert confirmation.headers["cache-control"] == "no-store"

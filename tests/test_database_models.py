@@ -354,7 +354,7 @@ def test_demo_seed_is_idempotent_and_uses_fictional_contacts(tmp_path):
         assert db.query(Briefing).count() == 3
         assert db.query(BriefingConfirmation).count() >= 14
         assert db.query(OutboxMessage).count() == 6
-        assert db.query(MailTemplate).count() == 6
+        assert db.query(MailTemplate).count() == 7
         assert db.query(AuditLog).count() == 4
         smtp = db.query(SMTPConfiguration).one()
         assert smtp.host == "smtp.example.invalid"
