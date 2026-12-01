@@ -33,6 +33,7 @@ from app.models.core import utcnow
 from app.services.email_addresses import EmailAddressError, validate_email_address
 from app.services.mail_links import mail_link_base_url
 from app.services.mail_templates import queue_templated_mail
+from app.services.shift_capacity import ACTIVE_ASSIGNMENT_STATUSES, available_places
 from app.services.volunteers import deterministic_email_hash
 
 
@@ -44,12 +45,6 @@ class RegistrationError(ValueError):
         self.field_name = field_name
 
 
-ACTIVE_ASSIGNMENT_STATUSES = (
-    AssignmentStatus.pending,
-    AssignmentStatus.confirmed,
-    AssignmentStatus.checked_in,
-    AssignmentStatus.attended,
-)
 EMAIL_VERIFICATION_TTL = timedelta(hours=72)
 CONTACT_FIELD_LIMITS = {
     "first_name": 100,
@@ -139,19 +134,6 @@ def _as_utc(value: datetime) -> datetime:
     if value.tzinfo is None:
         return value.replace(tzinfo=timezone.utc)
     return value.astimezone(timezone.utc)
-
-
-def available_places(db: Session, shift: Shift) -> int:
-    assigned_count = (
-        db.scalar(
-            select(func.count(ShiftAssignment.id)).where(
-                ShiftAssignment.shift_id == shift.id,
-                ShiftAssignment.assignment_status.in_(ACTIVE_ASSIGNMENT_STATUSES),
-            )
-        )
-        or 0
-    )
-    return max(shift.needed_count - assigned_count, 0)
 
 
 def _validate_event_is_open(event: Event) -> None:

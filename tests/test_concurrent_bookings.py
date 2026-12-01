@@ -41,6 +41,7 @@ from app.services.registrations import (
     get_volunteer_by_edit_token,
     update_registration,
 )
+from app.services.shift_capacity import available_places
 
 
 @pytest.fixture()
@@ -236,7 +237,9 @@ def test_parallel_checkin_respects_shared_material_stock(booking_db):
         )
 
 
-@pytest.mark.parametrize("admin_action", ["assign", "confirm", "promote"])
+@pytest.mark.parametrize(
+    "admin_action", ["assign", "confirm", "confirm_pending", "promote"]
+)
 def test_admin_and_public_booking_share_the_last_place(booking_db, admin_action):
     sessions, event_id, (shift_id, other_shift) = booking_db
     with sessions() as db:
@@ -248,7 +251,14 @@ def test_admin_and_public_booking_share_the_last_place(booking_db, admin_action)
         db.commit()
         if admin_action != "assign":
             waiting_id = assign_volunteer(
-                db, volunteer, shift, status=AssignmentStatus.waitlisted
+                db,
+                volunteer,
+                shift,
+                status=(
+                    AssignmentStatus.pending
+                    if admin_action == "confirm_pending"
+                    else AssignmentStatus.waitlisted
+                ),
             ).id
     ready = Barrier(2)
 
@@ -268,7 +278,7 @@ def test_admin_and_public_booking_share_the_last_place(booking_db, admin_action)
                     )
                 elif mode == "assign":
                     assign_volunteer(db, db.get(Volunteer, volunteer_id), shift)
-                elif mode == "confirm":
+                elif mode in {"confirm", "confirm_pending"}:
                     change_assignment_status(
                         db,
                         db.get(ShiftAssignment, waiting_id),
@@ -337,3 +347,23 @@ def test_promotion_can_be_retried_after_outbox_write_fails(booking_db, monkeypat
             )
             == 1
         )
+
+
+def test_pending_assignment_is_active_but_leaves_the_place_available(booking_db):
+    sessions, event_id, (shift_id, _) = booking_db
+    with sessions() as db:
+        event = db.get(Event, event_id)
+        shift = db.get(Shift, shift_id)
+        registration = create_registration(db, event, contact(1), [shift_id])
+        pending = change_assignment_status(
+            db, registration.assignments[0], AssignmentStatus.pending
+        )
+        edited = update_registration(db, registration.volunteer, contact(1), [shift_id])
+        assert edited[0].id == pending.id
+        assert edited[0].assignment_status == AssignmentStatus.pending
+        assert available_places(db, shift) == 1
+        second = create_registration(db, event, contact(2), [shift_id])
+        assert second.assignments[0].assignment_status == AssignmentStatus.confirmed
+        assert available_places(db, shift) == 0
+        with pytest.raises(AdminWorkflowError, match="voll"):
+            change_assignment_status(db, pending, AssignmentStatus.confirmed)

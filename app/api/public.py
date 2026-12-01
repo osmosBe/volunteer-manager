@@ -24,13 +24,13 @@ from app.services.qr_codes import qr_svg
 from app.services.registrations import (
     RegistrationData,
     RegistrationError,
-    available_places,
     cancel_assignment,
     create_registration,
     get_volunteer_by_edit_token,
     update_registration,
     verify_email_token,
 )
+from app.services.shift_capacity import available_places
 from app.template_engine import templates
 
 router = APIRouter(tags=["public"])

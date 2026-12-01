@@ -39,6 +39,13 @@ Password authentication with TLS is the first PostgreSQL milestone. Web and job
 resources already have managed identities so Entra database authentication can
 replace the password later without redesigning the application boundary.
 
+## Provisional assignments and shift capacity
+
+A pending assignment records interest and leaves the place available to other
+volunteers. Only confirmed, checked-in and attended assignments count towards
+capacity in public registration, administrative allocation and waitlist promotion.
+Confirming a pending assignment checks the remaining capacity at that point.
+
 ## Public editing uses random bearer-style tokens
 
 Public registrations receive a cryptographically random edit token. Only its
