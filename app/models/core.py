@@ -707,6 +707,26 @@ class Briefing(TimestampMixin, Base):
     )
 
 
+class BriefingPublication(Base):
+    __tablename__ = "briefing_publications"
+    __table_args__ = (
+        UniqueConstraint(
+            "briefing_id", "version", name="uq_briefing_publication_version"
+        ),
+    )
+    key: Mapped[str] = mapped_column(String(32), primary_key=True)
+    briefing_id: Mapped[int] = mapped_column(
+        ForeignKey("briefings.id", ondelete="CASCADE"), index=True
+    )
+    version: Mapped[str] = mapped_column(String(40))
+    published_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow
+    )
+    delivery_mode: Mapped[str] = mapped_column(String(20))
+    queued_count: Mapped[int] = mapped_column(Integer)
+    briefing: Mapped[Briefing] = relationship()
+
+
 class BriefingConfirmation(Base):
     __tablename__ = "briefing_confirmations"
     __table_args__ = (
@@ -734,6 +754,7 @@ class OutboxMessage(Base):
     future_contact_id: Mapped[int | None] = mapped_column(
         ForeignKey("future_contacts.id", ondelete="CASCADE"), index=True
     )
+    briefing_publication_key: Mapped[str | None] = mapped_column(String(32), index=True)
     contact_mail_key: Mapped[str | None] = mapped_column(String(64))
     contact_reminder_expiry: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True)

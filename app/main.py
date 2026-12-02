@@ -6,7 +6,15 @@ from datetime import date, datetime, time
 from io import StringIO
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Form, HTTPException, Request, status
+from fastapi import (
+    BackgroundTasks,
+    Depends,
+    FastAPI,
+    Form,
+    HTTPException,
+    Request,
+    status,
+)
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import (
     JSONResponse,
@@ -78,6 +86,11 @@ from app.services.admin import (
     record_audit,
     reject_volunteer,
 )
+from app.services.briefing_mail import (
+    briefing_page_data,
+    deliver_publication,
+    publish_briefing,
+)
 from app.services.checkins import (
     CheckInError,
     check_in_assignment,
@@ -106,6 +119,7 @@ from app.services.mail_links import (
 )
 from app.services.mail_templates import (
     ALLOWED_PLACEHOLDERS,
+    BRIEFING_PUBLISHED,
     DELIVERY_MODES,
     ensure_mail_templates,
     queue_templated_mail,
@@ -2393,6 +2407,9 @@ def mail_template_preview(
         last_name="Muster",
         event_name="Beispielfest",
         contact_email="team@beispiel.invalid",
+        briefing_title="Treffpunkt beim Infostand",
+        briefing_text="Wir treffen uns um 14 Uhr beim Infostand.",
+        briefing_version="1.0",
     )
     plain, rich = render_mail_body(db, body_template, values)
     return templates.TemplateResponse(
@@ -2422,6 +2439,14 @@ def mail_template_update(
     clean_subject = validate_mail_draft(subject_template, body_template)
     if delivery_mode not in DELIVERY_MODES:
         raise HTTPException(status_code=422, detail="Ungültiger Versandmodus")
+    if (
+        template_key == BRIEFING_PUBLISHED
+        and delivery_mode != "disabled"
+        and "{briefing_text}" not in body_template
+    ):
+        raise HTTPException(
+            422, "Die Briefingvorlage benötigt {briefing_text} in der Nachricht."
+        )
     template.subject_template = clean_subject
     template.body_template = body_template.strip()
     template.delivery_mode = delivery_mode
@@ -2462,7 +2487,8 @@ def briefing_admin(
     if event is None:
         raise HTTPException(status_code=404)
     return templates.TemplateResponse(
-        "admin_briefings.html", {"request": request, "event": event}
+        "admin_briefings.html",
+        {"request": request, "event": event, **briefing_page_data(db, event)},
     )
 
 
@@ -2473,6 +2499,7 @@ def create_briefing(
     admin_user=admin_dependency,
     title: Annotated[str, Form()] = "",
     content: Annotated[str, Form()] = "",
+    scope: Annotated[str, Form()] = "event",
 ):
     event = db.get(Event, event_id)
     if event is None:
@@ -2481,7 +2508,28 @@ def create_briefing(
         raise HTTPException(
             status_code=422, detail="Titel und Inhalt sind erforderlich"
         )
+    if len(title.strip()) > 200:
+        raise HTTPException(422, "Der Titel darf höchstens 200 Zeichen lang sein.")
     briefing = Briefing(event=event, title=title.strip(), content=content.strip())
+    if scope != "event":
+        kind, _, value = scope.partition(":")
+        if not value.isascii() or not value.isdecimal() or len(value) > 10:
+            raise HTTPException(422, "Ungültiger Empfängerkreis.")
+        if kind == "team" and db.scalar(
+            select(Team.id).where(Team.id == int(value), Team.event_id == event_id)
+        ):
+            briefing.team_id = int(value)
+        elif kind == "role" and db.scalar(
+            select(Role.id)
+            .join(Team)
+            .where(Role.id == int(value), Team.event_id == event_id)
+        ):
+            briefing.role_id = int(value)
+        else:
+            raise HTTPException(
+                422, "Dieser Empfängerkreis gehört nicht zur Veranstaltung."
+            )
+
     db.add(briefing)
     db.flush()
     record_audit(
@@ -2490,6 +2538,33 @@ def create_briefing(
     db.commit()
     return RedirectResponse(
         url=f"/admin/veranstaltungen/{event.id}/briefings", status_code=303
+    )
+
+
+@app.post(
+    "/admin/veranstaltungen/{event_id}/briefings/{briefing_id}/veroeffentlichen",
+    tags=["admin"],
+)
+def publish_event_briefing(
+    event_id: int,
+    briefing_id: int,
+    background_tasks: BackgroundTasks,
+    version: Annotated[str, Form()],
+    db: Session = db_dependency,
+    admin_user=admin_dependency,
+):
+    try:
+        key = publish_briefing(
+            db, event_id, briefing_id, version, actor=admin_user.user_id
+        )
+    except LookupError as exc:
+        raise HTTPException(404) from exc
+    except AdminWorkflowError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    if key:
+        background_tasks.add_task(deliver_publication, db.get_bind(), key)
+    return RedirectResponse(
+        app.url_path_for("briefing_admin", event_id=int(event_id)), status_code=303
     )
 
 

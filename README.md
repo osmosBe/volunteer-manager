@@ -106,8 +106,19 @@ Registration queues `email_verification`; a change of address queues
 `email_changed_verification`. Both default to automatic. Registration updates
 and cancellations default to manual. Rejections and waitlist promotions default
 to automatic. Administrators and managers can adjust the mode under **Mailflow & Vorlagen**.
-A disabled template creates no new outbox entry. Briefing creation and
-confirmation currently record application state without queuing a notification.
+A disabled template creates no new outbox entry. Saving a briefing creates a draft.
+In the event’s **Briefings** page, review the audience and explicitly publish a
+version to queue one mail per eligible address. The editable **Briefing veröffentlicht**
+template includes the briefing text. Event-wide notices go to currently confirmed
+participants who agreed to event contact. Team and role notices require a matching
+confirmed or checked-in assignment. Public registrations also need a verified
+address. The delivery worker rechecks the audience before handoff.
+
+Automatic mode starts this publication’s deliveries immediately. The existing
+hourly operating task can resume unattempted messages from published batches.
+Manual mode leaves the batch in the outbox. Failed or ambiguous handoffs remain
+visible there. Saving an event, recording that someone has read a briefing, or
+deploying an update does not publish a briefing or send its contents.
 
 Verification and registration-management links use the application's external
 `APP_BASE_URL` when the message is queued. Azure DEV deploys the URL from the

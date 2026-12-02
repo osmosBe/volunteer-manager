@@ -1,1 +1,64 @@
-{% extends "base.html" %}{% block content %}<h1>Briefings – {{ event.name }}</h1><div class="row g-3"><div class="col-lg-7">{% for briefing in event.briefings %}<article class="card mb-3"><div class="card-body"><h2 class="h5">{{ briefing.title }} <small class="text-muted">v{{ briefing.version }}</small></h2><p class="text-pre-wrap">{{ briefing.content }}</p><p>{{ briefing.confirmations|length }} bestätigt</p></div></article>{% else %}<p>Noch keine Briefings.</p>{% endfor %}</div><div class="col-lg-5"><form class="card card-body" method="post"><h2 class="h4">Briefing anlegen</h2><label class="form-label">Titel<input class="form-control" required name="title"></label><label class="form-label">Inhalt<textarea class="form-control" rows="8" required name="content"></textarea></label><button class="btn btn-primary">Speichern</button></form></div></div><a href="/admin/veranstaltungen/{{ event.id }}">Zurück zur Veranstaltung</a>{% endblock %}
+{% extends "base.html" %}
+{% block content %}
+  <h1>Briefings – {{ event.name }}</h1>
+  <p>Die Briefingmail erreicht Personen mit bestätigter Teilnahme und Einwilligung zum Eventkontakt. Bei öffentlichen Anmeldungen muss die E-Mail-Adresse bestätigt sein. Team- und Rollenbriefings gehen an Personen mit einer passenden bestätigten oder eingecheckten Schicht.</p>
+  <div class="row g-3">
+    <div class="col-lg-7">
+      {% for briefing in event.briefings %}
+        {% set pub = publications.get((briefing.id, briefing.version)) %}
+        <article class="card mb-3" id="briefing-{{ briefing.id }}"><div class="card-body">
+          <h2 class="h5">{{ briefing.title }} <small class="text-muted">v{{ briefing.version }}</small></h2>
+          <p>Empfängerkreis:
+            {% if briefing.team_id or briefing.role_id %}
+              {% for team in event.teams %}{% if briefing.team_id == team.id %}Team {{ team.name }}{% endif %}
+                {% for role in team.roles if role.id == briefing.role_id %}Rolle {{ role.name }} ({{ team.name }}){% endfor %}
+              {% endfor %}
+            {% else %}Teilnehmende der Veranstaltung{% endif %}
+          </p>
+          <p class="text-pre-wrap">{{ briefing.content }}</p>
+          <p>{{ briefing.confirmations|length }} Kenntnisnahme(n) dokumentiert</p>
+          {% if pub %}
+            <p><strong>Veröffentlicht</strong> · {{ pub.published_at.strftime('%d.%m.%Y %H:%M') }} UTC</p>
+            {% if pub.delivery_mode == 'disabled' %}<p>Mailversand war bei Veröffentlichung deaktiviert.</p>
+            {% else %}
+              <p>Bei Veröffentlichung in die Outbox gestellt: {{ pub.queued_count }}.</p>
+              {% for label,count in delivery_counts[pub.key].items() %}<span>{{ label }}: {{ count }} </span>{% endfor %}
+              <a href="/admin/outbox">Zur Outbox</a>
+            {% endif %}
+          {% elif not ready(briefing) %}
+            <p>Entwurf · Eine Veröffentlichung erfordert eine aktive Veranstaltung{% if briefing.visible_from %} und ist ab {{ briefing.visible_from.strftime('%d.%m.%Y %H:%M') }} UTC möglich{% endif %}.</p>
+          {% elif briefing_mode == 'disabled' %}
+            <p>Entwurf · Die <a href="/admin/einstellungen/mail-templates">Briefingvorlage</a> ist deaktiviert.</p>
+          {% elif not eligible_counts[briefing.id] %}
+            <p>Entwurf · Derzeit gibt es keine berechtigten Empfänger:innen.</p>
+          {% else %}
+            <p>{{ eligible_counts[briefing.id] }} passende E-Mail-Adresse(n).
+              {% if briefing_mode == 'automatic' %}Bei Veröffentlichung startet der automatische Versand.
+              {% elif briefing_mode == 'manual' %}Bei Veröffentlichung werden die Mails für den manuellen Versand in die Outbox gestellt.
+              {% endif %}</p>
+            <form method="post" action="/admin/veranstaltungen/{{ event.id }}/briefings/{{ briefing.id }}/veroeffentlichen">
+              <input type="hidden" name="version" value="{{ briefing.version }}">
+              <button class="btn btn-primary">Briefing veröffentlichen</button>
+            </form>
+          {% endif %}
+        </div></article>
+      {% else %}<p>Noch keine Briefings.</p>{% endfor %}
+    </div>
+    <div class="col-lg-5">
+      <form class="card card-body" method="post">
+        <h2 class="h4">Briefing anlegen</h2>
+        <label class="form-label">Titel<input class="form-control" required maxlength="200" name="title"></label>
+        <label class="form-label">Inhalt<textarea class="form-control" rows="8" required name="content"></textarea></label>
+        <label class="form-label">Empfängerkreis<select class="form-select" name="scope">
+          <option value="event">Teilnehmende der Veranstaltung</option>
+          {% for team in event.teams %}
+            <option value="team:{{ team.id }}">Team {{ team.name }}</option>
+            {% for role in team.roles %}<option value="role:{{ role.id }}">{{ team.name }} – {{ role.name }}</option>{% endfor %}
+          {% endfor %}
+        </select></label>
+        <button class="btn btn-primary">Entwurf speichern</button>
+      </form>
+    </div>
+  </div>
+  <a href="/admin/veranstaltungen/{{ event.id }}">Zurück zur Veranstaltung</a>
+{% endblock %}

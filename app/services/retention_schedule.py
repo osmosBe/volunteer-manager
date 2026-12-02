@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from app.database.session import get_session_factory, reserve_sqlite_writer
 from app.models.core import Event, RetentionPolicy, utcnow
+from app.services.briefing_mail import process_briefing_outbox
 from app.services.contact_schedule import process_contact_schedule
 from app.services.mail_delivery import deliver_automatic_ids, outbox_transport
 from app.services.retention import (
@@ -105,6 +106,14 @@ def main():
         logger.error(
             "Contact scheduling failed. Check the rule and database availability."
         )
+        failures += 1
+    try:
+        # Resume interrupted publication batches. The query requires an explicit
+        # publication receipt and excludes attempted, failed and manual messages.
+        with sessions() as db:
+            process_briefing_outbox(db)
+    except Exception:
+        logger.error("Briefing delivery failed. Check the outbox and database.")
         failures += 1
     return failures
 
