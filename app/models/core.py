@@ -6,7 +6,9 @@ databases can be upgraded without losing the small amount of seed data.
 """
 
 import enum
+import json
 from datetime import date, datetime, timezone
+from hashlib import sha256
 
 from sqlalchemy import (
     Boolean,
@@ -21,7 +23,7 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy import Enum as SAEnum
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
 from app.database.base import Base
 
@@ -288,6 +290,14 @@ class Volunteer(TimestampMixin, Base):
     birth_date_verified: Mapped[bool] = mapped_column(
         Boolean, default=False, nullable=False
     )
+    guardian_info: Mapped[str | None] = mapped_column(String(500))
+    guardian_document: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    guardian_document_digest: Mapped[str | None] = mapped_column(String(64))
+    guardian_has_document = column_property(guardian_document.is_not(None))
+    guardian_approved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+
     emergency_contact_name: Mapped[str | None] = mapped_column(String(200))
     emergency_contact_phone: Mapped[str | None] = mapped_column(String(50))
     tshirt_size: Mapped[str | None] = mapped_column(String(40))
@@ -336,6 +346,34 @@ class Volunteer(TimestampMixin, Base):
         back_populates="volunteer"
     )
     files: Mapped[list["FileRecord"]] = relationship(back_populates="volunteer")
+
+    @property
+    def guardian_review_key(self) -> str:
+        # Tie a submitted decision to the registration and evidence seen in the form.
+        snapshot = [
+            self.id,
+            self.first_name,
+            self.last_name,
+            self.email_normalized,
+            self.birth_date.isoformat() if self.birth_date else None,
+            self.age_group.value,
+            self.guardian_info,
+            self.guardian_document_digest,
+        ]
+        return sha256(json.dumps(snapshot).encode()).hexdigest()
+
+    @property
+    def guardian_checkin_block(self) -> str | None:
+        if self.age_group == AgeGroup.adult:
+            return None
+        missing = []
+        if not self.guardian_has_document:
+            missing.append("das unterschriebene Dokument")
+        if self.guardian_approved_at is None:
+            missing.append("die manuelle Freigabe")
+        if missing:
+            return "Check-in gesperrt. Es fehlt: " + " und ".join(missing) + "."
+        return None
 
 
 class Shift(TimestampMixin, Base):

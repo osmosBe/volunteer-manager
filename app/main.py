@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.api.admin_branding import router as admin_branding_router
+from app.api.admin_guardians import router as admin_guardians_router
 from app.api.admin_legal import router as admin_legal_router
 from app.api.admin_mail import router as admin_mail_router
 from app.api.admin_permissions import router as admin_permissions_router
@@ -102,6 +103,7 @@ from app.services.mail_templates import (
     ALLOWED_PLACEHOLDERS,
     DELIVERY_MODES,
     ensure_mail_templates,
+    queue_templated_mail,
     unknown_placeholders,
 )
 from app.services.qr_codes import qr_svg
@@ -179,6 +181,7 @@ async def apply_response_defaults(request: Request, call_next):
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 app.include_router(public_router)
 app.include_router(admin_branding_router)
+app.include_router(admin_guardians_router)
 app.include_router(admin_legal_router)
 app.include_router(admin_privacy_export_router)
 app.include_router(admin_mail_router)
@@ -1901,6 +1904,9 @@ def create_volunteer_admin(
     )
     db.add(volunteer)
     db.flush()
+    guardian_message = None
+    if parsed_age_group != AgeGroup.adult:
+        guardian_message = queue_templated_mail(db, volunteer, "guardian_consent")
     record_audit(
         db,
         action="volunteer.created_by_admin",
@@ -1908,6 +1914,8 @@ def create_volunteer_admin(
         entity_id=volunteer.id,
     )
     db.commit()
+    if guardian_message is not None and guardian_message.delivery_mode == "automatic":
+        deliver_automatic_ids(db, [guardian_message.id], outbox_transport(db))
     return RedirectResponse(url=f"/admin/ehrenamtliche/{volunteer.id}", status_code=303)
 
 

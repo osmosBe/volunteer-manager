@@ -101,6 +101,13 @@
       </div>
       <div class="col-md-6"><label class="form-label" for="phone">Telefonnummer <span class="text-muted">(optional)</span></label><input class="form-control" maxlength="50" autocomplete="tel" type="tel" id="phone" name="phone" value="{{ form_values.phone or '' }}"></div>
       <div class="col-md-6"><label class="form-label" for="pronouns">Pronomen <span class="text-muted">(optional)</span></label><input class="form-control" maxlength="100" id="pronouns" name="pronouns" value="{{ form_values.pronouns or '' }}"></div>
+      {% if event.allows_minors %}
+        <div class="col-12">
+          <label class="form-label" for="guardian-info">Für Minderjährige: Angaben zur erziehungsberechtigten Person (optional)</label>
+          <input class="form-control" id="guardian-info" name="guardian_info" maxlength="500" value="{{ form_values.guardian_info or '' }}">
+          {{ field_error("guardian_info", field_errors) }}
+        </div>
+      {% endif %}
     </div>
   </fieldset>
 

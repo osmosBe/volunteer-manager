@@ -332,6 +332,7 @@ def submit_registration(
     pronouns: Annotated[str | None, Form()] = None,
     birth_date: Annotated[str, Form()] = "",
     future_contact_consent: Annotated[bool, Form()] = False,
+    guardian_info: Annotated[str, Form()] = "",
 ):
     event = get_public_event(db, slug)
     form_values: dict[str, str | bool] = {
@@ -341,6 +342,7 @@ def submit_registration(
         "birth_date": birth_date,
         "phone": phone or "",
         "pronouns": pronouns or "",
+        "guardian_info": guardian_info,
         "contact_consent": contact_consent,
         "future_contact_consent": future_contact_consent,
     }
@@ -359,6 +361,7 @@ def submit_registration(
                 email=email,
                 phone=phone,
                 pronouns=pronouns,
+                guardian_info=guardian_info,
                 birth_date=parsed_birth_date,
                 contact_consent=contact_consent,
                 future_contact_consent=future_contact_consent,
@@ -450,8 +453,16 @@ def activate_edit_link(token: str, db: DatabaseSession):
 
 
 @router.get("/anmeldung/email-bestaetigen/{token}")
-def email_verification(token: str, request: Request, db: DatabaseSession):
-    volunteer = verify_email_token(db, token)
+def email_verification(
+    token: str, request: Request, db: DatabaseSession, background_tasks: BackgroundTasks
+):
+    volunteer = verify_email_token(
+        db,
+        token,
+        on_new_message=lambda message: _schedule_new_message(
+            background_tasks, db, message
+        ),
+    )
     if volunteer is None:
         raise HTTPException(status_code=404, detail="Bestätigungslink ungültig.")
     return templates.TemplateResponse(

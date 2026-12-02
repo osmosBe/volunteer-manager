@@ -76,6 +76,10 @@ That separation keeps the same application image usable in Azure Container Apps,
 - Print views for shift plans, check-in lists, and QR cards
 - CSV exports for contacts and shifts
 
+### Guardian consent at check-in
+
+When a minor verifies the registration address, or a manager creates a minor’s registration, the configured guardian-consent mail asks for the signed document by email. Configure the event contact address and the mail template with your organisation’s return instructions. Volunteer managers or administrators record the guardian details, upload the returned PDF (up to 5 MiB) on that event registration, review it and explicitly approve it. Changes to the signed document, guardian details, name, registration address or date of birth require a fresh approval for future check-ins. Managers can verify a corrected date of birth when it changes a minor’s registration to 18+. Check-in staff see what is missing on both the list and the QR view. The PDF is stored with that registration in SQLite or PostgreSQL and is removed when the registration is deleted or anonymised.
+
 ### Administration and platform
 
 - Database-backed role, group, and email permission mappings

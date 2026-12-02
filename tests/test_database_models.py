@@ -45,6 +45,7 @@ from app.models import (
     Volunteer,
     VolunteerStatus,
 )
+from app.services.mail_templates import DEFAULT_TEMPLATES
 from app.services.seed import ensure_default_event, ensure_demo_data
 from app.services.volunteers import deterministic_email_hash, normalize_email
 
@@ -358,7 +359,9 @@ def test_demo_seed_is_idempotent_and_uses_fictional_contacts(tmp_path):
         assert db.query(Briefing).count() == 3
         assert db.query(BriefingConfirmation).count() >= 14
         assert db.query(OutboxMessage).count() == 6
-        assert db.query(MailTemplate).count() == 7
+        assert {item.key for item in db.query(MailTemplate)} == {
+            template.key for template in DEFAULT_TEMPLATES
+        }
         assert db.query(AuditLog).count() == 4
         smtp = db.query(SMTPConfiguration).one()
         assert smtp.host == "smtp.example.invalid"

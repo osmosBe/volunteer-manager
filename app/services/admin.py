@@ -221,6 +221,11 @@ def reject_volunteer(
 
 def anonymize_volunteer(db: Session, volunteer: Volunteer) -> Volunteer:
     """Irreversibly remove personal data while preserving deployment statistics."""
+    lock_for_update(db, volunteer)
+    volunteer.guardian_info = None
+    volunteer.guardian_document = None
+    volunteer.guardian_document_digest = None
+    volunteer.guardian_approved_at = None
     # Mail snapshots have their own copies of addresses, names and bearer links.
     # Include older anonymized records when an operator repeats this action.
     db.execute(
