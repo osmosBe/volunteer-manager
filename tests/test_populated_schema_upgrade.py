@@ -60,6 +60,12 @@ def test_upgrade_preserves_existing_registration(tmp_path):
     upgrade("20260816_0016")
     with engine.begin() as conn:
         conn.execute(text("""
+                INSERT INTO briefings
+                (id, event_id, title, content, created_at, updated_at)
+                VALUES (66, 11, 'Historical draft', 'Original briefing',
+                        CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                """))
+        conn.execute(text("""
                 INSERT INTO outbox_messages
                 (id, volunteer_id, kind, subject, body,
                  recipient_email, delivery_mode, created_at)
@@ -101,10 +107,14 @@ def test_upgrade_preserves_existing_registration(tmp_path):
             )
             waiting = conn.execute(text("""
                     SELECT delivery_mode, attempted_at, attempted_via,
-                           sent_at, last_error
+                           sent_at, last_error, briefing_publication_key
                     FROM outbox_messages WHERE id = 55
                     """)).one()
-            assert tuple(waiting) == ("automatic", None, None, None, None)
+            assert tuple(waiting) == ("automatic", None, None, None, None, None)
+            assert conn.scalar(text("SELECT count(*) FROM briefing_publications")) == 0
+            assert conn.scalar(text("SELECT content FROM briefings WHERE id = 66")) == (
+                "Original briefing"
+            )
             assert (
                 conn.scalar(
                     text(

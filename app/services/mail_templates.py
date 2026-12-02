@@ -16,6 +16,7 @@ from app.services.mail_layout import (
     render_template,
 )
 
+BRIEFING_PUBLISHED = "briefing_published"
 PARTICIPATION_CONFIRMED = "participation_confirmed"
 AUTOMATIC = "automatic"
 MANUAL = "manual"
@@ -30,6 +31,9 @@ ALLOWED_PLACEHOLDERS = {
     "shift_title",
     "reason",
     "contact_email",
+    "briefing_title",
+    "briefing_text",
+    "briefing_version",
     "pronouns",
     "opportunity_text",
     "opportunity_subject",
@@ -50,6 +54,18 @@ class TemplateDefinition:
 
 
 DEFAULT_TEMPLATES = (
+    TemplateDefinition(
+        key=BRIEFING_PUBLISHED,
+        name="Briefing veröffentlicht",
+        trigger_description=("Bei Veröffentlichung im Briefingbereich."),
+        subject="Briefing: {briefing_title}",
+        body=(
+            "Hallo {first_name},\n\nhier ist dein Briefing für {event_name}.\n\n"
+            "{briefing_title} · Version {briefing_version}\n{briefing_text}\n\n"
+            "Dein Veranstaltungsteam"
+        ),
+        delivery_mode=AUTOMATIC,
+    ),
     TemplateDefinition(
         key="contact_renewal",
         name="Erinnerungsmail zur Kontaktverlängerung",
@@ -253,6 +269,16 @@ def queue_templated_mail(
     template = get_mail_template(db, key)
     if template is None or template.delivery_mode == DISABLED:
         return None
+    return queue_mail_from_template(db, volunteer, template, context)
+
+
+def queue_mail_from_template(
+    db: Session,
+    volunteer: Volunteer,
+    template: MailTemplate,
+    context: dict[str, str] | None = None,
+) -> OutboxMessage:
+    key = template.key
     values = {
         "first_name": volunteer.first_name,
         "last_name": volunteer.last_name,
@@ -261,10 +287,14 @@ def queue_templated_mail(
         **(context or {}),
     }
     body, html_body = render_mail_body(db, template.body_template, values)
+    subject = render_template(template.subject_template, values).replace("\n", " ")
+    if key == BRIEFING_PUBLISHED:
+        # A long briefing title can fill the subject after placeholder expansion.
+        subject = " ".join(subject.splitlines())[:255]
     message = OutboxMessage(
         volunteer_id=volunteer.id,
         kind=key,
-        subject=render_template(template.subject_template, values).replace("\n", " "),
+        subject=subject,
         body=body,
         html_body=html_body,
         blank_guardian_form=(

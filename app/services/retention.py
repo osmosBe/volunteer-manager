@@ -29,7 +29,7 @@ from app.models import (
     Volunteer,
     VolunteerCustomField,
 )
-from app.models.core import RetentionPolicy, utcnow
+from app.models.core import BriefingPublication, RetentionPolicy, utcnow
 from app.services.email_addresses import validate_email_address
 from app.services.future_contacts import (
     contact_policy,
@@ -55,6 +55,7 @@ LABELS = {
     "checkin_materials": "Materialausgaben",
     "team_materials": "Bereichsmaterialien",
     "briefings": "Briefings",
+    "briefing_publications": "Briefing-Veröffentlichungen",
     "briefing_confirmations": "Briefingbestätigungen",
     "volunteer_custom_fields": "Zusatzfelder",
     "file_records": "Dateien",
@@ -76,7 +77,7 @@ class Scope:
     kind: str
     target: str
     # Per request or transaction. The audit stores only counts.
-    ids: dict[str, list[int]] = field(default_factory=dict)
+    ids: dict[str, list[int | str]] = field(default_factory=dict)
     versions: dict[str, list[tuple]] = field(default_factory=dict)
     details: list[str] = field(default_factory=list)
     blockers: list[str] = field(default_factory=list)
@@ -103,12 +104,13 @@ class Scope:
         return {k: len(v) for k, v in self.ids.items() if v}
 
 
-def _rows(db, scope, model, where, *extra, lock=False, limit=None):
-    columns = [model.id]
+def _rows(db, scope, model, where, *extra, lock=False, limit=None, id_column=None):
+    identifier = model.id if id_column is None else id_column
+    columns = [identifier]
     for name in ("created_at", "updated_at"):
         if hasattr(model, name):
             columns.append(getattr(model, name))
-    query = select(*columns, *extra).where(where).order_by(model.id)
+    query = select(*columns, *extra).where(where).order_by(identifier)
     if limit is not None:
         query = query.limit(limit)
     if lock:
@@ -313,6 +315,14 @@ def _event_scope(db, scope, where, lock, limit=None):
     _rows(db, scope, Role, Role.team_id.in_(teams), lock=lock)
     shifts = _rows(db, scope, Shift, Shift.event_id.in_(events), lock=lock)
     briefs = _rows(db, scope, Briefing, Briefing.event_id.in_(events), lock=lock)
+    _rows(
+        db,
+        scope,
+        BriefingPublication,
+        BriefingPublication.briefing_id.in_(briefs),
+        lock=lock,
+        id_column=BriefingPublication.key,
+    )
     _registration_scope(db, scope, Volunteer.event_id.in_(events), lock)
     volunteers = scope.ids["volunteers"]
     cross_event = db.scalar(

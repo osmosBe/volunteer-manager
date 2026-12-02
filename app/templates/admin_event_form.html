@@ -88,8 +88,13 @@
     <input class="form-control" id="contact_phone" name="contact_phone" value="{{ form_values.contact_phone }}">
   </div>
   <div class="col-12">
-    <label class="form-label" for="briefing">Allgemeines Briefing</label>
-    <textarea class="form-control" rows="4" id="briefing" name="briefing">{{ form_values.briefing }}</textarea>
+    <label class="form-label" for="briefing">Briefing auf der Veranstaltungsseite</label>
+    <textarea class="form-control" rows="4" id="briefing" name="briefing" aria-describedby="briefing-help">{{ form_values.briefing }}</textarea>
+    <p class="form-text" id="briefing-help">
+      Dieser Text erscheint auf der öffentlichen Veranstaltungsseite.
+      {% if event %}<a href="/admin/veranstaltungen/{{ event.id }}/briefings">Briefing per E-Mail veröffentlichen</a>
+      {% else %}Nach dem Anlegen kannst du unter „Briefings“ eine Nachricht an die Freiwilligen veröffentlichen.{% endif %}
+    </p>
   </div>
   <div class="col-md-4">
     <label class="form-label" for="clothing_and_material">Kleidung und Material</label>
