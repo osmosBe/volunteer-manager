@@ -24,6 +24,7 @@ The application is organization-neutral and can run without Microsoft Azure or a
 - [Diagnostics and troubleshooting](#diagnostics-and-troubleshooting)
 - [Development and CI](#development-and-ci)
 - [Security notes](#security-notes)
+- [Operator acceptance and privacy procedures](deploy/operator-acceptance.md)
 
 ## Overview
 
