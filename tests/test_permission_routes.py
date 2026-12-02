@@ -599,3 +599,33 @@ def test_invalid_mail_domain_disables_entire_list(host, monkeypatch, caplog):
     assert Settings().mail_link_allowed_hosts == []
     assert "alternate mail domains disabled" in caplog.text
     assert host not in caplog.text
+
+
+def test_manager_previews_unsaved_template_without_writing(permission_app):
+    client, sessions = permission_app
+    url = "/admin/einstellungen/mail-templates/vorschau/entwurf"
+    draft = {
+        "subject_template": "{event_name}",
+        "body_template": "Hallo {first_name} <b>Muster</b>\n[[logo]]\n"
+        "[[button|Bestätigen|{verification_url}]]",
+    }
+    preview = client.post(url, headers=_role_header("Volunteer.Manager"), data=draft)
+    assert preview.status_code == 200
+    assert "Beispielfest" in preview.text
+    assert "Hallo Alex &lt;b&gt;Muster&lt;/b&gt;" in preview.text
+    assert "/branding/logo" in preview.text
+    assert 'href="https://beispiel.invalid/verification_url"' in preview.text
+    assert (
+        client.post(
+            url, headers=_role_header("Volunteer.Checkin"), data=draft
+        ).status_code
+        == 403
+    )
+    with sessions() as db:
+        assert db.query(OutboxMessage).count() == 0
+        assert (
+            db.query(MailTemplate)
+            .filter(MailTemplate.subject_template == "{event_name}")
+            .count()
+            == 0
+        )

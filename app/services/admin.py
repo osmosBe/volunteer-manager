@@ -230,6 +230,7 @@ def anonymize_volunteer(db: Session, volunteer: Volunteer) -> Volunteer:
             recipient_email=None,
             subject="Anonymisiert",
             body="",
+            html_body=None,
             last_error=None,
             delivery_mode=DISABLED,
         )

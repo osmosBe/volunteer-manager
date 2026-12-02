@@ -1,4 +1,7 @@
+import base64
 import json
+from email import policy
+from email.parser import BytesParser
 
 import httpx
 import pytest
@@ -19,6 +22,7 @@ from app.services.mail_delivery import (
     set_outbox_transport,
 )
 from tests.test_mail_delivery import add_message, build_mail_database
+from tests.test_mail_layout import assert_alternatives, styled_snapshot
 
 
 @pytest.fixture
@@ -194,3 +198,19 @@ def test_invalid_queued_message_remains_visible_without_blocking_batch(tmp_path,
         assert message.attempted_at is None
         assert not next_outbox_batch(db)
         assert not requests
+
+
+def test_styled_graph_contains_original_text_and_html(tmp_path, graph):
+    requests, responses = graph
+    with build_mail_database(tmp_path)() as db:
+        message = styled_snapshot(db)
+        set_outbox_transport(db, "graph")
+        responses.append(202)
+        send_outbox_message(db, message)
+        assert len(requests) == 1
+        assert requests[0].headers["Content-Type"] == "text/plain"
+        email = BytesParser(policy=policy.default).parsebytes(
+            base64.b64decode(requests[0].content)
+        )
+        assert email["To"] == message.recipient_email
+        assert_alternatives(email, message)

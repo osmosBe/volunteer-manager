@@ -104,6 +104,7 @@ def test_graph_request_uses_shared_mailbox_and_serializes_all_fields():
         cc=[MailRecipient(email="cc@example.org")],
         bcc=[MailRecipient(email="bcc@example.org", name="BCC Person")],
         html_body="<p>Safe HTML</p>",
+        text_body=None,
         reply_to=[MailRecipient(email="reply@example.org")],
         attachments=[
             MailAttachment(

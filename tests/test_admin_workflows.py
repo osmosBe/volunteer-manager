@@ -193,6 +193,7 @@ def test_anonymization_redacts_mail_snapshots(db, already_anonymized):
                 kind="email_verification",
                 subject=f"Nachricht an {original_email}",
                 body="Fiktiver Bearbeitungslink /anmeldung/testreferenz",
+                html_body="<p>Fiktiver Bearbeitungslink</p>",
                 recipient_email=recipient,
                 delivery_mode=mode,
                 sent_at=datetime.now(timezone.utc) if sent else None,
@@ -222,6 +223,7 @@ def test_anonymization_redacts_mail_snapshots(db, already_anonymized):
         assert message.recipient_email is None
         assert message.subject == "Anonymisiert"
         assert message.body == ""
+        assert message.html_body is None
         assert message.last_error is None
         assert message.delivery_mode == "disabled"
     assert untouched.recipient_email == other.email

@@ -527,6 +527,7 @@ class OutboxMessage(Base):
     kind: Mapped[str] = mapped_column(String(60), nullable=False)
     subject: Mapped[str] = mapped_column(String(255), nullable=False)
     body: Mapped[str] = mapped_column(Text, nullable=False)
+    html_body: Mapped[str | None] = mapped_column(Text)
     recipient_email: Mapped[str | None] = mapped_column(String(255))
     delivery_mode: Mapped[str] = mapped_column(
         String(20), default="manual", nullable=False

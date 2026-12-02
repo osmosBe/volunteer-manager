@@ -5,6 +5,9 @@ import json
 import logging
 import time
 from abc import ABC, abstractmethod
+from email import policy
+from email.headerregistry import Address
+from email.message import EmailMessage
 from urllib.parse import quote
 
 import httpx
@@ -97,6 +100,35 @@ class MicrosoftGraphMailProvider(MailProvider):
         return {"message": graph_message, "saveToSentItems": True}
 
     @staticmethod
+    def _alternative_mime(message: MailMessage, sender: MailRecipient) -> bytes:
+        """Graph accepts multiple body alternatives in the MIME sendMail format."""
+
+        def address(recipient):
+            return Address(
+                display_name=recipient.name or "", addr_spec=str(recipient.email)
+            )
+
+        email = EmailMessage(policy=policy.SMTP)
+        email["From"] = address(sender)
+        for header, recipients in (
+            ("To", message.to),
+            ("Cc", message.cc),
+            ("Bcc", message.bcc),
+            ("Reply-To", message.reply_to),
+        ):
+            if recipients:
+                email[header] = [address(item) for item in recipients]
+        email["Subject"] = message.subject
+        email.set_content(message.text_body or "")
+        email.add_alternative(message.html_body, subtype="html")
+        for item in message.attachments:
+            major, minor = item.content_type.split("/", 1)
+            email.add_attachment(
+                item.content, maintype=major, subtype=minor, filename=item.filename
+            )
+        return base64.b64encode(email.as_bytes())
+
+    @staticmethod
     def _error_code(status_code: int) -> str:
         if status_code == 401:
             return "authentication_failed"
@@ -142,10 +174,14 @@ class MicrosoftGraphMailProvider(MailProvider):
             f"{quote(str(sender.email), safe='@')}/sendMail"
         )
         headers = {"Authorization": f"Bearer {token}"}
-        payload = self._payload(message, sender)
+        if message.text_body is not None and message.html_body is not None:
+            headers["Content-Type"] = "text/plain"
+            request_body = {"content": self._alternative_mime(message, sender)}
+        else:
+            request_body = {"json": self._payload(message, sender)}
         for attempt in range(1, self._max_attempts + 1):
             try:
-                response = self._client.post(endpoint, headers=headers, json=payload)
+                response = self._client.post(endpoint, headers=headers, **request_body)
             except httpx.TimeoutException:
                 error_code = "network_timeout"
                 if attempt < self._max_attempts:

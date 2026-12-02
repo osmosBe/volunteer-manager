@@ -91,12 +91,14 @@ from app.services.mail_delivery import (
     smtp_password_configured,
     transport_available,
 )
+from app.services.mail_layout import render_mail_body, render_template, validate_design
 from app.services.mail_links import (
     approved_mail_origins,
     selected_mail_origin,
     set_mail_origin,
 )
 from app.services.mail_templates import (
+    ALLOWED_PLACEHOLDERS,
     DELIVERY_MODES,
     ensure_mail_templates,
     unknown_placeholders,
@@ -2267,6 +2269,59 @@ def mail_template_settings(
             "request": request,
             "mail_templates": ensure_mail_templates(db),
             "delivery_modes": ["automatic", "manual", "disabled"],
+            "placeholders": sorted(ALLOWED_PLACEHOLDERS),
+        },
+    )
+
+
+def validate_mail_draft(subject_template: str, body_template: str) -> str:
+    clean_subject = " ".join(subject_template.splitlines()).strip()
+    if not clean_subject or not body_template.strip():
+        raise HTTPException(
+            status_code=422, detail="Betreff und Text sind erforderlich"
+        )
+    if len(clean_subject) > 255:
+        raise HTTPException(status_code=422, detail="Betreff ist zu lang")
+    unknown = unknown_placeholders(clean_subject + "\n" + body_template)
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail="Unbekannte Platzhalter: " + ", ".join(sorted(unknown)),
+        )
+    try:
+        validate_design(body_template)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return clean_subject
+
+
+@app.post("/admin/einstellungen/mail-templates/vorschau/entwurf", tags=["admin"])
+def mail_template_preview(
+    request: Request,
+    db: Session = db_dependency,
+    admin_user=admin_dependency,
+    subject_template: Annotated[str, Form()] = "",
+    body_template: Annotated[str, Form()] = "",
+):
+    subject = validate_mail_draft(subject_template, body_template)
+    values = {
+        key: f"https://beispiel.invalid/{key}" if key.endswith("_url") else "Beispiel"
+        for key in ALLOWED_PLACEHOLDERS
+    }
+    values.update(
+        first_name="Alex",
+        last_name="Muster",
+        event_name="Beispielfest",
+        contact_email="team@beispiel.invalid",
+    )
+    plain, rich = render_mail_body(db, body_template, values)
+    return templates.TemplateResponse(
+        "mail_template_preview.html",
+        {
+            "request": request,
+            "subject": render_template(subject, values),
+            "plain": plain,
+            "rich": rich,
         },
     )
 
@@ -2284,19 +2339,7 @@ def mail_template_update(
     template = db.scalar(select(MailTemplate).where(MailTemplate.key == template_key))
     if template is None:
         raise HTTPException(status_code=404)
-    clean_subject = " ".join(subject_template.splitlines()).strip()
-    if not clean_subject or not body_template.strip():
-        raise HTTPException(
-            status_code=422, detail="Betreff und Text sind erforderlich"
-        )
-    if len(clean_subject) > 255:
-        raise HTTPException(status_code=422, detail="Betreff ist zu lang")
-    unknown = unknown_placeholders(clean_subject + "\n" + body_template)
-    if unknown:
-        raise HTTPException(
-            status_code=422,
-            detail="Unbekannte Platzhalter: " + ", ".join(sorted(unknown)),
-        )
+    clean_subject = validate_mail_draft(subject_template, body_template)
     if delivery_mode not in DELIVERY_MODES:
         raise HTTPException(status_code=422, detail="Ungültiger Versandmodus")
     template.subject_template = clean_subject

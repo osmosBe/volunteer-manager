@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="de">
+<head><meta charset="utf-8"><title>Mailvorschau</title></head>
+<body>
+  <h2>{{ subject }}</h2>
+  {% if rich %}
+    {# The renderer escapes all text and validates every link and image source. #}
+    <div inert>{{ rich|safe }}</div>
+    <details><summary>Textversion anzeigen</summary><pre>{{ plain }}</pre></details>
+  {% else %}
+    <pre>{{ plain }}</pre>
+  {% endif %}
+</body>
+</html>
