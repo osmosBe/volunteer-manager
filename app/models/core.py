@@ -176,6 +176,7 @@ class Event(TimestampMixin, Base):
         default=EventStatus.draft,
         nullable=False,
     )
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     contact_name: Mapped[str | None] = mapped_column(String(200))
     contact_email: Mapped[str | None] = mapped_column(String(255))
     contact_phone: Mapped[str | None] = mapped_column(String(50))
@@ -559,7 +560,7 @@ class BriefingConfirmation(Base):
 class OutboxMessage(Base):
     __tablename__ = "outbox_messages"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    volunteer_id: Mapped[int] = mapped_column(
+    volunteer_id: Mapped[int | None] = mapped_column(
         ForeignKey("volunteers.id", ondelete="CASCADE"), index=True
     )
     kind: Mapped[str] = mapped_column(String(60), nullable=False)
@@ -757,3 +758,21 @@ class PermissionMapping(TimestampMixin, Base):
     mapping_value: Mapped[str] = mapped_column(String(255), nullable=False)
     display_label: Mapped[str | None] = mapped_column(String(255))
     permission: Mapped[Permission] = relationship(back_populates="mappings")
+
+
+class RetentionPolicy(Base):
+    __tablename__ = "retention_policies"
+    __table_args__ = (
+        CheckConstraint("days BETWEEN 1 AND 36500", name="ck_retention_days"),
+        CheckConstraint(
+            "mode IN ('off', 'confirm', 'automatic')", name="ck_retention_mode"
+        ),
+        CheckConstraint(
+            "mode != 'confirm' OR recipient IS NOT NULL", name="ck_retention_recipient"
+        ),
+    )
+    kind: Mapped[str] = mapped_column(String(32), primary_key=True)
+    days: Mapped[int] = mapped_column(Integer, nullable=False)
+    mode: Mapped[str] = mapped_column(String(20), nullable=False)
+    recipient: Mapped[str | None] = mapped_column(String(255))
+    notified_scope: Mapped[str | None] = mapped_column(String(64))

@@ -65,6 +65,7 @@ from app.models import (
     Volunteer,
     VolunteerStatus,
 )
+from app.models.core import utcnow
 from app.services.admin import (
     AdminWorkflowError,
     anonymize_volunteer,
@@ -777,6 +778,7 @@ def create_event(
         accessibility_info=accessibility_info.strip() or None,
         allows_minors=allows_minors,
         goodiebag_offered=goodiebag_offered,
+        archived_at=utcnow() if event_status == EventStatus.archived else None,
         status=event_status,
         is_public=is_public,
     )
@@ -966,6 +968,8 @@ def edit_event_submit(
     event.accessibility_info = accessibility_info.strip() or None
     event.allows_minors = allows_minors
     event.goodiebag_offered = goodiebag_offered
+    if event.status != event_status:
+        event.archived_at = utcnow() if event_status == EventStatus.archived else None
     event.status = event_status
     event.is_public = is_public
     record_audit(
@@ -1054,6 +1058,8 @@ def archive_event(
     event = db.get(Event, event_id)
     if event is None:
         raise HTTPException(status_code=404)
+    if event.status != EventStatus.archived:
+        event.archived_at = utcnow()
     event.status = EventStatus.archived
     event.is_public = False
     record_audit(db, action="event.archived", entity_type="event", entity_id=event.id)
