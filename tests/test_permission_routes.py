@@ -455,6 +455,7 @@ def test_native_outbox_form_supplies_its_origin(permission_app, tmp_path):
         "</body>",
         f"""<script>document.querySelector('form[action="{submit_path}"]').requestSubmit()</script></body>""",
     ).encode()
+    page_requested = Event()
     submitted = Event()
     observed = {}
 
@@ -463,6 +464,7 @@ def test_native_outbox_form_supplies_its_origin(permission_app, tmp_path):
             if self.path != "/admin/outbox":
                 self.send_error(404)
                 return
+            page_requested.set()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Referrer-Policy", page.headers["referrer-policy"])
@@ -489,12 +491,17 @@ def test_native_outbox_form_supplies_its_origin(permission_app, tmp_path):
                     "--headless",
                     "--no-sandbox",
                     "--disable-background-networking",
+                    "--no-first-run",
+                    "--no-default-browser-check",
                     f"--user-data-dir={tmp_path / 'browser'}",
                     f"{origin}/admin/outbox",
                 ]
             ) as process:
                 try:
-                    assert submitted.wait(30), "Browser did not submit the form"
+                    # A cold browser on a busy runner may need longer to start
+                    # than the form submission itself. Check each phase separately.
+                    assert page_requested.wait(90), "Browser did not reach loopback"
+                    assert submitted.wait(20), "Browser did not submit the form"
                     assert observed == {
                         "Origin": origin,
                         "Referer": f"{origin}/admin/outbox",

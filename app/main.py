@@ -26,6 +26,7 @@ from app.api.admin_legal import router as admin_legal_router
 from app.api.admin_mail import router as admin_mail_router
 from app.api.admin_permissions import router as admin_permissions_router
 from app.api.admin_privacy_export import router as admin_privacy_export_router
+from app.api.future_contacts import router as contact_router
 from app.api.public import router as public_router
 from app.api.retention import router as retention_router
 from app.auth.csrf import require_same_origin
@@ -193,6 +194,7 @@ async def apply_response_defaults(request: Request, call_next):
 
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 app.include_router(retention_router)
+app.include_router(contact_router)
 app.include_router(public_router)
 app.include_router(admin_branding_router)
 app.include_router(admin_guardians_router)

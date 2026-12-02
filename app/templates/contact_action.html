@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block content %}
+{% if done %}
+<p role="status">{{ 'Deine Einwilligung wurde widerrufen.' if action == 'widerrufen' else 'Deine Einwilligung wurde verlängert.' }}</p>
+{% elif action == 'widerrufen' %}
+<h1>Einwilligung widerrufen</h1>
+<p>Du erhältst danach keine weiteren Nachrichten zu künftigen Ehrenamtsmöglichkeiten.</p>
+<form method="post"><button class="btn btn-danger">Jetzt widerrufen</button></form>
+{% else %}
+<h1>Kontakt verlängern</h1><p>{{ consent }}</p>
+<form method="post"><button class="btn btn-primary">Einwilligen und Kontakt verlängern</button></form>
+{% endif %}
+{% endblock %}

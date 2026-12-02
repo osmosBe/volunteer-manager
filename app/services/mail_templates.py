@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from app.models import MailTemplate, OutboxMessage, Volunteer
@@ -27,6 +29,12 @@ ALLOWED_PLACEHOLDERS = {
     "shift_title",
     "reason",
     "contact_email",
+    "pronouns",
+    "opportunity_text",
+    "opportunity_subject",
+    "renewal_url",
+    "withdrawal_url",
+    "expiry_date",
 }
 
 
@@ -41,6 +49,27 @@ class TemplateDefinition:
 
 
 DEFAULT_TEMPLATES = (
+    TemplateDefinition(
+        key="contact_renewal",
+        name="Erinnerungsmail zur Kontaktverlängerung",
+        trigger_description="Vor der regulären Löschung eines Wiederkontakts.",
+        subject="Möchtest du weiterhin von uns hören?",
+        body=(
+            "Dein Kontakt wird am {expiry_date} zur Löschung fällig. Wenn du "
+            "weiterhin von uns hören möchtest, bestätige das hier: {renewal_url}\n\n"
+            "Dabei bleiben deine E-Mail-Adresse, freiwillige Anrede bzw. Pronomen "
+            "und dein Einwilligungsnachweis erhalten. Widerrufen: {withdrawal_url}"
+        ),
+        delivery_mode=AUTOMATIC,
+    ),
+    TemplateDefinition(
+        key="future_opportunity",
+        name="Weitere Ehrenamtsmöglichkeiten",
+        trigger_description="Wenn das Volunteer-Management eine Aussendung freigibt.",
+        subject="{opportunity_subject}",
+        body="{opportunity_text}\n\nEinwilligung widerrufen: {withdrawal_url}",
+        delivery_mode=AUTOMATIC,
+    ),
     TemplateDefinition(
         key="email_verification",
         name="E-Mail-Adresse bestätigen",
@@ -160,23 +189,32 @@ DEFAULT_TEMPLATES = (
 
 def ensure_mail_templates(db: Session) -> list[MailTemplate]:
     templates = {item.key: item for item in db.scalars(select(MailTemplate))}
-    changed = False
-    for definition in DEFAULT_TEMPLATES:
-        if definition.key in templates:
-            continue
-        template = MailTemplate(
-            key=definition.key,
-            name=definition.name,
-            trigger_description=definition.trigger_description,
-            subject_template=definition.subject,
-            body_template=definition.body,
-            delivery_mode=definition.delivery_mode,
+    missing = [
+        {
+            "key": item.key,
+            "name": item.name,
+            "trigger_description": item.trigger_description,
+            "subject_template": item.subject,
+            "body_template": item.body,
+            "delivery_mode": item.delivery_mode,
+        }
+        for item in DEFAULT_TEMPLATES
+        if item.key not in templates
+    ]
+    if missing:
+        insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else pg_insert
+        # Another session may have inserted or edited a default since our read.
+        db.execute(
+            insert(MailTemplate)
+            .values(missing)
+            .on_conflict_do_nothing(index_elements=["key"])
         )
-        db.add(template)
-        templates[definition.key] = template
-        changed = True
-    if changed:
-        db.flush()
+        rows = db.scalars(
+            select(MailTemplate).where(
+                MailTemplate.key.in_([item["key"] for item in missing])
+            )
+        )
+        templates.update((row.key, row) for row in rows)
     return [templates[item.key] for item in DEFAULT_TEMPLATES]
 
 
