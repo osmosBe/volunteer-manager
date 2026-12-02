@@ -85,14 +85,17 @@ def get_default_reminder_body():
 def eligible_selected(db, policy, selected):
     if not selected:
         raise ValueError("Bitte mindestens einen Kontakt auswählen.")
-    rows = list(
-        db.scalars(
-            valid_contacts_query(policy, utcnow())
-            .where(FutureContact.id.in_(set(selected)))
-            .order_by(FutureContact.id)
+    ids = sorted(set(selected))
+    if ids[0] <= 0 or ids[-1] > 2**63 - 1:
+        raise ValueError("Die Empfängerauswahl ist ungültig.")
+    query = valid_contacts_query(policy, utcnow()).order_by(FutureContact.id)
+    rows = []
+    # Keep integer parameters below the SQLite and PostgreSQL bind limits.
+    for offset in range(0, len(ids), 500):
+        rows.extend(
+            db.scalars(query.where(FutureContact.id.in_(ids[offset : offset + 500])))
         )
-    )
-    if len(rows) != len(set(selected)):
+    if len(rows) != len(ids):
         raise ValueError(
             "Der Empfängerkreis hat sich geändert. Bitte die Vorschau erneut öffnen."
         )
