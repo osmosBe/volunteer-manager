@@ -23,6 +23,7 @@ from app.api.admin_branding import router as admin_branding_router
 from app.api.admin_legal import router as admin_legal_router
 from app.api.admin_mail import router as admin_mail_router
 from app.api.admin_permissions import router as admin_permissions_router
+from app.api.admin_privacy_export import router as admin_privacy_export_router
 from app.api.public import router as public_router
 from app.auth.csrf import require_same_origin
 from app.auth.navigation import remember_navigation_permissions
@@ -179,6 +180,7 @@ app.mount("/static", StaticFiles(directory="app/static"), name="static")
 app.include_router(public_router)
 app.include_router(admin_branding_router)
 app.include_router(admin_legal_router)
+app.include_router(admin_privacy_export_router)
 app.include_router(admin_mail_router)
 app.include_router(admin_permissions_router)
 

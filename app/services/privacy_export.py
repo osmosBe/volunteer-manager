@@ -1,0 +1,309 @@
+"""Build a reviewable, per-person copy without disclosing access links or secrets."""
+
+import json
+import re
+from dataclasses import dataclass
+from datetime import date
+from enum import Enum
+
+from sqlalchemy import or_, select
+from sqlalchemy.orm import Session
+
+from app.models import (
+    AuditLog,
+    Block,
+    BriefingConfirmation,
+    OutboxMessage,
+    Volunteer,
+)
+from app.services.email_addresses import validate_email_address
+from app.services.volunteers import deterministic_email_hash, normalize_email
+
+# Stored messages can contain live bearer links, including historical origins.
+ACCESS_URL = re.compile(
+    r"""(?:https?://|//|/(?:anmeldung|wiederkontakt|kontakt|admin)/)[^\s<>"']+""",
+    re.IGNORECASE,
+)
+SECRET_KEY = re.compile(
+    r"password|passwort|secret|token|credential|cookie|authorization|api[_-]?key|hash",
+    re.IGNORECASE,
+)
+AUTH_HEADER = re.compile(r"\b(Bearer|Basic) [A-Za-z0-9_./+~=-]+", re.IGNORECASE)
+MASK = "[entfernt]"
+
+
+def clean_text(value: str) -> str:
+    return AUTH_HEADER.sub(MASK, ACCESS_URL.sub(MASK, value))
+
+
+def safe_json(value):
+    if isinstance(value, dict):
+        return {
+            clean_text(key): safe_json(item)
+            for key, item in value.items()
+            if not SECRET_KEY.search(key)
+        }
+    if isinstance(value, list):
+        return [safe_json(item) for item in value]
+    if isinstance(value, str):
+        return clean_text(value)
+    return value
+
+
+def readable_json(raw: str) -> str:
+    try:
+        value = safe_json(json.loads(raw))
+    except ValueError:
+        return MASK if SECRET_KEY.search(raw) else clean_text(raw)
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, ensure_ascii=False, indent=2)
+
+
+@dataclass
+class Candidate:
+    key: str
+    label: str
+    record: Volunteer | Block
+
+
+def find_candidates(db: Session, addresses: str) -> dict[str, Candidate]:
+    """Find exact matches for manual attribution."""
+    emails = {
+        validate_email_address(normalize_email(item))
+        for item in addresses.splitlines()
+        if item.strip()
+    }
+    if not emails or len(emails) > 20:
+        raise ValueError("Bitte eine bis zwanzig bekannte Adressen eingeben.")
+    candidates = {}
+    volunteers = db.scalars(
+        select(Volunteer)
+        .where(Volunteer.email_normalized.in_(emails))
+        .order_by(Volunteer.id)
+    )
+    for volunteer in volunteers:
+        key = f"anmeldung-{volunteer.id}"
+        candidates[key] = Candidate(
+            key,
+            f"Anmeldung {volunteer.id} · {volunteer.event.name} · "
+            f"{volunteer.first_name} {volunteer.last_name} · {volunteer.email}",
+            volunteer,
+        )
+    hashes = [deterministic_email_hash(email) for email in emails]
+    blocks = db.scalars(
+        select(Block).where(Block.email_hash.in_(hashes)).order_by(Block.id)
+    )
+    for block in blocks:
+        key = f"sperre-{block.id}"
+        candidates[key] = Candidate(
+            key,
+            f"Sperrvermerk {block.id} · "
+            f"{block.first_name or ''} {block.last_name or ''}",
+            block,
+        )
+    return candidates
+
+
+def value_text(value) -> str:
+    if isinstance(value, bool):
+        return "Ja" if value else "Nein"
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, Enum):
+        return value.value
+    return clean_text(str(value))
+
+
+def section(title: str, **fields) -> str:
+    values = [
+        f"{label.replace('E_Mail', 'E-Mail').replace('_', ' ')}: {value_text(value)}"
+        for label, value in fields.items()
+        if value is not None and value != ""
+    ]
+    return "\n".join([clean_text(title), *values])
+
+
+def message_section(message: OutboxMessage) -> str:
+    return section(
+        "Nachricht",
+        Betreff=message.subject,
+        Inhalt=message.body,
+        Empfängeradresse=message.recipient_email,
+        Anlass=message.kind,
+        Erstellt=message.created_at,
+        Versandmodus=message.delivery_mode,
+        Versandversuch=message.attempted_at,
+        Versandweg=message.attempted_via,
+        Versandzeitpunkt=message.sent_at,
+    )
+
+
+def registration_sections(db: Session, volunteer: Volunteer) -> list[str]:
+    parts = [
+        section(
+            f"Anmeldung {volunteer.id} · {volunteer.event.name}",
+            Vorname=volunteer.first_name,
+            Nachname=volunteer.last_name,
+            Pronomen=volunteer.pronouns,
+            E_Mail=volunteer.email,
+            Telefon=volunteer.phone,
+            Geburtsdatum=volunteer.birth_date,
+            Geburtsdatum_geprüft=volunteer.birth_date_verified,
+            Altersgruppe=volunteer.age_group,
+            Status=volunteer.status,
+            Angelegt=volunteer.created_at,
+            Geändert=volunteer.updated_at,
+            Notfallkontakt=volunteer.emergency_contact_name,
+            Notfalltelefon=volunteer.emergency_contact_phone,
+            Shirtgröße=volunteer.tshirt_size,
+            Verpflegung=volunteer.food_choice,
+            Ernährungsbedarf=volunteer.dietary_needs,
+            Unterstützungsbedarf=volunteer.accessibility_needs,
+            Erfahrung=volunteer.experience,
+            Anmerkungen=volunteer.notes,
+            Interne_Notiz=volunteer.internal_note,
+            Eventkontakt_erlaubt=volunteer.contact_consent,
+            Wiederkontakt_erlaubt=volunteer.future_contact_consent,
+            Einwilligungszeitpunkt=volunteer.consented_at,
+            Datenschutzhinweis_Version=volunteer.privacy_version,
+            E_Mail_bestätigt=volunteer.email_verified_at,
+            Bestätigungsmail_versandt=volunteer.email_verification_sent_at,
+            Verwaltungslink_angefordert=volunteer.edit_recovery_requested_at,
+            Verwaltungslink_widerrufen=volunteer.edit_token_revoked_at,
+            Anonymisiert=volunteer.anonymized_at,
+        )
+    ]
+    parts.extend(
+        section(
+            "Zusatzfeld", Feld=field.field_id, Inhalt=readable_json(field.value_json)
+        )
+        for field in volunteer.custom_fields
+        if not SECRET_KEY.search(field.field_id)
+    )
+    related = {
+        "volunteer": [str(volunteer.id)],
+        "shift_assignment": [],
+        "outbox_message": [],
+    }
+    for assignment in volunteer.assignments:
+        related["shift_assignment"].append(str(assignment.id))
+        parts.append(
+            section(
+                f"Schicht · {assignment.shift.title}",
+                Von=assignment.shift.starts_at,
+                Bis=assignment.shift.ends_at,
+                Aufgabe=assignment.shift.role.name if assignment.shift.role else None,
+                Status=assignment.assignment_status,
+                Herkunft=assignment.source,
+                Eignung=assignment.eligibility_status,
+                Angemeldet=assignment.registered_at,
+                Bestätigt=assignment.confirmed_at,
+                Storniert=assignment.cancelled_at,
+                Eingecheckt=assignment.checked_in_at,
+                Interne_Notiz=assignment.internal_note,
+            )
+        )
+        checkin = assignment.checkin
+        if checkin:
+            parts.append(
+                section(
+                    "Check-in",
+                    Ankunft=checkin.checked_in_at,
+                    Abgang=checkin.checked_out_at,
+                    Schlüsselband=checkin.lanyard_issued,
+                    Armband=checkin.wristband_issued,
+                    Funkgerät=checkin.radio_issued,
+                    Goodiebag=checkin.goodiebag_received,
+                    Sonstige_Ausgabe=checkin.other_issued,
+                    Materialrückgabe=checkin.materials_returned_at,
+                    Notiz=checkin.note,
+                )
+            )
+            for item in checkin.material_issues:
+                parts.append(
+                    section(
+                        "Material",
+                        Bezeichnung=item.material.name,
+                        Menge=item.quantity_issued,
+                        Rückgabe_erforderlich=item.return_required,
+                        Ausgegeben=item.issued_at,
+                        Zurückgegeben=item.returned_at,
+                    )
+                )
+    for item in db.scalars(
+        select(BriefingConfirmation).where(
+            BriefingConfirmation.volunteer_id == volunteer.id
+        )
+    ):
+        parts.append(
+            section(
+                "Briefing",
+                Titel=item.briefing.title,
+                Version=item.briefing.version,
+                Bestätigt=item.confirmed_at,
+            )
+        )
+    for item in volunteer.files:
+        parts.append(
+            section(
+                "Datei",
+                Dateiname=item.original_filename,
+                Typ=item.file_type,
+                Format=item.mime_type,
+                Größe_in_Bytes=item.size_bytes,
+                Hochgeladen=item.uploaded_at,
+                Fällig=item.expires_at,
+            )
+        )
+    for message in db.scalars(
+        select(OutboxMessage)
+        .where(OutboxMessage.volunteer_id == volunteer.id)
+        .order_by(OutboxMessage.id)
+    ):
+        related["outbox_message"].append(str(message.id))
+        parts.append(message_section(message))
+    matches = [
+        (AuditLog.entity_type == kind) & AuditLog.entity_id.in_(ids)
+        for kind, ids in related.items()
+        if ids
+    ]
+    for log in db.scalars(select(AuditLog).where(or_(*matches)).order_by(AuditLog.id)):
+        parts.append(
+            section(
+                "Protokolleintrag",
+                Zeitpunkt=log.created_at,
+                Vorgang=log.action,
+                Änderungen=(
+                    readable_json(log.metadata_json) if log.metadata_json else None
+                ),
+            )
+        )
+    return parts
+
+
+def render_copy(
+    db: Session, candidates: dict[str, Candidate], selected: list[str]
+) -> str:
+    if not selected or not set(selected).issubset(candidates):
+        raise ValueError("Bitte die zugeordneten Treffer erneut auswählen.")
+    parts = ["Personenbezogene Auskunft"]
+    for key in dict.fromkeys(selected):
+        record = candidates[key].record
+        if isinstance(record, Volunteer):
+            parts.extend(registration_sections(db, record))
+        else:
+            parts.append(
+                section(
+                    "Sperrvermerk",
+                    Vorname=record.first_name,
+                    Nachname=record.last_name,
+                    Geburtsdatum=record.birth_date,
+                    Kategorie=record.block_category,
+                    Status=record.block_status,
+                    Erfasst=record.created_at,
+                    Prüfung=record.review_at,
+                    Ablauf=record.expires_at,
+                )
+            )
+    return "\n\n".join(parts)
