@@ -19,6 +19,7 @@ from app.models import (
     Event,
     EventStatus,
     FileRecord,
+    FutureContact,
     OutboxMessage,
     Role,
     Shift,
@@ -30,6 +31,11 @@ from app.models import (
 )
 from app.models.core import RetentionPolicy, utcnow
 from app.services.email_addresses import validate_email_address
+from app.services.future_contacts import (
+    contact_policy,
+    contact_source_changes,
+    reassign_contact_sources,
+)
 from app.services.volunteers import deterministic_email_hash, normalize_email
 
 RULES = {
@@ -229,10 +235,63 @@ def _registration_scope(db, scope, volunteer_filter, lock):
         # Legacy metadata can address storage outside the application's authority.
         scope.review_files = True
         scope.details.extend(f"Externer Dateiverweis #{item}" for item in files)
-    _mail_rows(db, scope, OutboxMessage.volunteer_id.in_(volunteers), lock)
+    documents = db.execute(
+        select(
+            Volunteer.id,
+            Volunteer.guardian_document_digest,
+            Volunteer.guardian_approved_at,
+        )
+        .where(Volunteer.id.in_(volunteers), Volunteer.guardian_has_document)
+        .order_by(Volunteer.id)
+    ).all()
+    scope.ids["guardian_consents"] = [row.id for row in documents]
+    scope.versions["guardian_consents"] = [tuple(row) for row in documents]
+
+    # A renewed consent is independent of its original event. When another
+    # verified registration still supplies consent, move the proof before deletion.
+    lost_sources = []
+    moves = []
+    for contact, alternative in contact_source_changes(db, volunteers):
+        if alternative is None:
+            lost_sources.append(contact.id)
+        else:
+            replacement = db.get(Volunteer, alternative)
+            moves.append(
+                (contact.id, alternative, replacement.updated_at, contact.consented_at)
+            )
+            scope.details.append(
+                f"Wiederkontakt bleibt über Anmeldung #{alternative} erhalten."
+            )
+    scope.versions["contact_reassignments"] = moves
+    contact_filter = FutureContact.id.in_(lost_sources)
+    if scope.kind == "person":
+        contact_filter = or_(contact_filter, FutureContact.email == scope.target)
+    contacts = _rows(
+        db,
+        scope,
+        FutureContact,
+        contact_filter,
+        FutureContact.consented_at,
+        FutureContact.source_volunteer_id,
+        FutureContact.renewed,
+        lock=lock,
+    )
+    _mail_rows(
+        db,
+        scope,
+        or_(
+            OutboxMessage.volunteer_id.in_(volunteers),
+            OutboxMessage.future_contact_id.in_(contacts),
+        ),
+        lock,
+    )
 
 
 def _event_scope(db, scope, where, lock, limit=None):
+    if lock:
+        # Rule execution takes the retention-policy row first, then the contact
+        # policy, then event and registration rows. Manual requests use this order too.
+        contact_policy(db, lock=True)
     events = _rows(
         db, scope, Event, where, Event.status, Event.archived_at, lock=lock, limit=limit
     )
@@ -319,6 +378,10 @@ def deletion_scope(
 ) -> Scope:
     if lock:
         reserve_sqlite_writer(db)
+        if kind in {"person", "registration"}:
+            # Serialize with withdrawals, recipient selection and provider handoff.
+            # All writers take the contact-policy lock before registration locks.
+            contact_policy(db, lock=True)
     scope = Scope(kind, target)
     if kind == "rule":
         if target not in RULES:
@@ -402,7 +465,9 @@ def apply_scope(
         return
     # Delete roots using the database's ON DELETE CASCADE; do not make SQLAlchemy
     # clear non-null FKs or load file bytes. Audit records have no physical FK.
-    for model in (AuditLog, Block, OutboxMessage, Volunteer, Event):
+    if scope.ids.get("volunteers"):
+        reassign_contact_sources(db, scope.ids["volunteers"])
+    for model in (AuditLog, Block, OutboxMessage, FutureContact, Volunteer, Event):
         ids = scope.ids.get(model.__tablename__)
         if ids:
             db.execute(

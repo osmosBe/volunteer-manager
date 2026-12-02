@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.auth.models import AuthenticatedUser
 from app.auth.permissions import require_permission
 from app.database.session import get_db
+from app.models import Volunteer
 from app.services.privacy_export import find_candidates, render_copy
 from app.template_engine import templates
 
@@ -68,7 +69,14 @@ def preview(
         return page(
             request, 422, addresses=addresses, candidates=candidates, error=str(exc)
         )
-    return page(request, report=report)
+    review_records = [
+        candidate.record
+        for key, candidate in candidates.items()
+        if key in selected
+        and isinstance(candidate.record, Volunteer)
+        and (candidate.record.guardian_has_document or candidate.record.guardian_info)
+    ]
+    return page(request, report=report, review_records=review_records)
 
 
 @router.post("/download")

@@ -33,8 +33,10 @@ from app.models.core import (
     VolunteerCustomField,
     VolunteerStatus,
 )
+from app.models.future_contact import FutureContact
 
 __all__ = [
+    "FutureContact",
     "AgeGroup",
     "AssignmentStatus",
     "AssignmentSource",

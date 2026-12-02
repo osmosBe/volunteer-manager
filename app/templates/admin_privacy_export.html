@@ -3,6 +3,16 @@
 <h1>Personenbezogene Auskunft</h1>
 {% if error %}<p role="alert" class="alert alert-danger">{{ error }}</p>{% endif %}
 {% if report is defined %}
+{% if review_records %}
+<section class="mb-3">
+  <h2 class="h5">Unterlagen zu Erziehungsberechtigten prüfen</h2>
+  <p>Diese Angaben dienen der Prüfung. Übernimm freigegebene Inhalte in die Datenkopie und prüfe vor der Übergabe, ob das Dokument geschwärzt werden muss.</p>
+  <ul>{% for person in review_records %}<li>
+    Anmeldung {{ person.id }} · {{ person.event.name }}{% if person.guardian_info %} · {{ person.guardian_info }}{% endif %}
+    {% if person.guardian_has_document %}<a href="/admin/ehrenamtliche/{{ person.id }}/einwilligung/dokument">Abgelegtes Dokument prüfen</a>{% endif %}
+  </li>{% endfor %}</ul>
+</section>
+{% endif %}
 <form method="post" action="{{ path }}/download" autocomplete="off">
   <label for="report" class="form-label">Datenkopie prüfen und bearbeiten</label>
   <p id="review-help">Prüfe besonders Freitext, Nachrichten, Notfallkontakte und Einwilligungsunterlagen. Entferne Angaben zu Dritten, soweit sie nicht herausgegeben werden dürfen. Prüfe zugehörige Dokumente separat und übergib freigegebene Kopien zusammen mit der Auskunft.</p>

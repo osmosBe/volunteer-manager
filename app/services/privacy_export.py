@@ -10,12 +10,14 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.models import (
+    AgeGroup,
     AuditLog,
     Block,
     BriefingConfirmation,
     OutboxMessage,
     Volunteer,
 )
+from app.models.future_contact import FutureContact
 from app.services.email_addresses import validate_email_address
 from app.services.volunteers import deterministic_email_hash, normalize_email
 
@@ -64,7 +66,7 @@ def readable_json(raw: str) -> str:
 class Candidate:
     key: str
     label: str
-    record: Volunteer | Block
+    record: Volunteer | Block | FutureContact
 
 
 def find_candidates(db: Session, addresses: str) -> dict[str, Candidate]:
@@ -102,6 +104,13 @@ def find_candidates(db: Session, addresses: str) -> dict[str, Candidate]:
             f"{block.first_name or ''} {block.last_name or ''}",
             block,
         )
+    for contact in db.scalars(
+        select(FutureContact)
+        .where(FutureContact.email.in_(emails))
+        .order_by(FutureContact.id)
+    ):
+        key = f"kontakt-{contact.id}"
+        candidates[key] = Candidate(key, f"Wiederkontakt · {contact.email}", contact)
     return candidates
 
 
@@ -165,6 +174,8 @@ def registration_sections(db: Session, volunteer: Volunteer) -> list[str]:
             Interne_Notiz=volunteer.internal_note,
             Eventkontakt_erlaubt=volunteer.contact_consent,
             Wiederkontakt_erlaubt=volunteer.future_contact_consent,
+            Wiederkontakt_Einwilligung_am=volunteer.future_contact_consented_at,
+            Wiederkontakt_Einwilligungstext=volunteer.future_contact_text,
             Einwilligungszeitpunkt=volunteer.consented_at,
             Datenschutzhinweis_Version=volunteer.privacy_version,
             E_Mail_bestätigt=volunteer.email_verified_at,
@@ -174,6 +185,14 @@ def registration_sections(db: Session, volunteer: Volunteer) -> list[str]:
             Anonymisiert=volunteer.anonymized_at,
         )
     ]
+    if volunteer.age_group != AgeGroup.adult or volunteer.guardian_has_document:
+        parts.append(
+            section(
+                "Einwilligung der erziehungsberechtigten Person",
+                Dokument_abgelegt=volunteer.guardian_has_document,
+                Manuell_freigegeben_am=volunteer.guardian_approved_at,
+            )
+        )
     parts.extend(
         section(
             "Zusatzfeld", Feld=field.field_id, Inhalt=readable_json(field.value_json)
@@ -263,6 +282,12 @@ def registration_sections(db: Session, volunteer: Volunteer) -> list[str]:
     ):
         related["outbox_message"].append(str(message.id))
         parts.append(message_section(message))
+    parts.extend(audit_sections(db, related))
+    return parts
+
+
+def audit_sections(db, related):
+    parts = []
     matches = [
         (AuditLog.entity_type == kind) & AuditLog.entity_id.in_(ids)
         for kind, ids in related.items()
@@ -292,6 +317,33 @@ def render_copy(
         record = candidates[key].record
         if isinstance(record, Volunteer):
             parts.extend(registration_sections(db, record))
+        elif isinstance(record, FutureContact):
+            parts.append(
+                section(
+                    "Wiederkontakt für weitere Einsätze",
+                    E_Mail=record.email,
+                    Anrede_oder_Pronomen=record.pronouns,
+                    Einwilligungsnachweis=record.consent_text,
+                    Bestätigt=record.consented_at,
+                    Aktiv_verlängert=record.renewed,
+                    Erinnerungsmail_eingereiht=record.reminded_at,
+                )
+            )
+            messages = db.scalars(
+                select(OutboxMessage)
+                .where(OutboxMessage.future_contact_id == record.id)
+                .order_by(OutboxMessage.id)
+            ).all()
+            parts.extend(message_section(message) for message in messages)
+            parts.extend(
+                audit_sections(
+                    db,
+                    {
+                        "future_contact": [str(record.id)],
+                        "outbox_message": [str(message.id) for message in messages],
+                    },
+                )
+            )
         else:
             parts.append(
                 section(

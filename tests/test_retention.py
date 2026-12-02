@@ -1,5 +1,6 @@
 """Transactional cleanup in a disposable SQLite database or PostgreSQL CI."""
 
+import json
 import os
 from datetime import timedelta
 from uuid import uuid4
@@ -232,6 +233,136 @@ def test_external_file_references_require_confirmation_of_actual_removal(db):
     db.expire_all()
     assert db.get(Event, eid) is None
     assert db.get(FileRecord, fid) is None
+
+
+def test_event_erasure_includes_signed_documents_and_only_dependent_contacts(db):
+    from app.models import FutureContact
+    from app.services.future_contacts import (
+        CONSENT_TEXT,
+        RENEWAL_TEXT,
+        check_link,
+        grant_from_registration,
+        renew,
+        token_for,
+    )
+    from app.services.privacy_export import find_candidates, render_copy
+
+    gone = add_event(db, archived=True)
+    kept = add_event(db)
+    email = f"shared-{uuid4().hex}@example.invalid"
+    moved = add_registration(db, kept, email)
+    # The archived registration supplies the newer proof before removal.
+    first = add_registration(db, gone, email)
+    dependent = add_registration(db, gone, f"source-{uuid4().hex}@example.invalid")
+    independent = add_registration(db, gone, f"renewed-{uuid4().hex}@example.invalid")
+    independent.pronouns = "dey"
+    now = utcnow()
+    for i, record in enumerate((moved, first, dependent, independent)):
+        record.future_contact_text = CONSENT_TEXT
+        record.future_contact_consented_at = now - timedelta(minutes=4 - i)
+        record.future_contact_consent = True
+        record.email_verified_at = now
+        grant_from_registration(db, record)
+    first.guardian_document = b"fictitious signed PDF"
+    first.guardian_document_digest = "a" * 64
+    moved.guardian_document = b"document for another event"
+    moved.guardian_document_digest = "b" * 64
+    db.flush()
+    shared_contact = db.scalar(
+        select(FutureContact).where(FutureContact.email == email)
+    )
+    renewed = db.scalar(
+        select(FutureContact).where(FutureContact.email == independent.email)
+    )
+    lost = db.scalar(
+        select(FutureContact).where(FutureContact.email == dependent.email)
+    )
+    renew(db, renewed)
+    renewed_address = renewed.email
+    withdraw_token = token_for(renewed, "widerrufen")
+    mail = OutboxMessage(
+        future_contact_id=lost.id,
+        kind="future_opportunity",
+        recipient_email=dependent.email,
+        subject="Fiktiver Hinweis",
+        body="Beispiel",
+        delivery_mode="manual",
+    )
+    db.add(mail)
+    db.flush()
+    mail_id, retained_id = mail.id, moved.id
+    shared_id, renewed_id, lost_id = shared_contact.id, renewed.id, lost.id
+    scope = deletion_scope(db, "event", str(gone.id))
+    assert scope.counts["guardian_consents"] == 1
+    assert scope.counts["future_contacts"] == 1
+    assert scope.ids["outbox_messages"] == [mail_id]
+    first.guardian_document_digest = "c" * 64
+    db.flush()
+    with pytest.raises(RetentionError, match="geändert"):
+        erase(db, scope)
+    erase(db, deletion_scope(db, "event", str(gone.id)))
+    assert (
+        db.get(Volunteer, retained_id).guardian_document
+        == b"document for another event"
+    )
+    assert db.get(FutureContact, lost_id) is None
+    assert db.get(OutboxMessage, mail_id) is None
+    assert db.get(FutureContact, shared_id).source_volunteer_id == retained_id
+    assert db.get(FutureContact, renewed_id).renewed
+
+    candidates = find_candidates(db, renewed_address)
+    assert list(candidates) == [f"kontakt-{renewed_id}"]
+    report = render_copy(db, candidates, list(candidates))
+    assert renewed_address in report and RENEWAL_TEXT in report and "dey" in report
+    assert "Aktiv verlängert: Ja" in report
+    assert withdraw_token not in report and "Fiktiver Hinweis" not in report
+    assert check_link(db, renewed_id, "widerrufen", withdraw_token) is not None
+
+    erase(db, deletion_scope(db, "person", renewed_address))
+    assert find_candidates(db, renewed_address) == {}
+    assert check_link(db, renewed_id, "widerrufen", withdraw_token) is None
+    receipt = db.scalar(
+        select(AuditLog)
+        .where(AuditLog.action == "privacy.deleted")
+        .order_by(AuditLog.id.desc())
+    )
+    assert receipt.actor_user_id == "manager" and receipt.created_at is not None
+    assert json.loads(receipt.metadata_json) == {
+        "rule": "person",
+        "counts": {"future_contacts": 1},
+    }
+    assert receipt.entity_id is None and renewed_address not in receipt.metadata_json
+
+
+def test_full_person_erasure_after_last_event_includes_pending_contact_mail(db):
+    from app.models import FutureContact
+
+    email = f"standalone-{uuid4().hex}@example.invalid"
+    contact = FutureContact(
+        email=email, consented_at=utcnow(), consent_text="Test", renewed=True
+    )
+    db.add(contact)
+    db.flush()
+    message = OutboxMessage(
+        future_contact_id=contact.id,
+        kind="future_opportunity",
+        subject="Test",
+        body="Beispiel",
+        delivery_mode="automatic",
+        attempted_at=utcnow(),
+    )
+    db.add(message)
+    db.flush()
+    scope = deletion_scope(db, "person", email)
+    assert scope.counts == {"future_contacts": 1, "outbox_messages": 1}
+    with pytest.raises(RetentionError, match="offenen Punkte"):
+        erase(db, scope)
+    message.sent_at = utcnow()
+    db.flush()
+    contact_id, msg_id = contact.id, message.id
+    erase(db, deletion_scope(db, "person", email))
+    assert db.get(FutureContact, contact_id) is None
+    assert db.get(OutboxMessage, msg_id) is None
 
 
 def test_held_event_does_not_block_independent_automatic_event_erasure(db, monkeypatch):

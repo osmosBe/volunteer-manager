@@ -159,3 +159,69 @@ def test_exports_require_administration(export_case, role):
             data={"addresses": email, "report": "Test", "reviewed": True},
         )
         assert response.status_code == 403
+
+
+def test_contact_only_copy_and_guardian_review_are_separate(legal_app):  # noqa: F811
+    from app.models import AgeGroup
+    from app.models.core import utcnow
+    from app.models.future_contact import FutureContact
+
+    client, factory = legal_app
+    with factory() as db:
+        event, _ = build_shift(db)
+        minor = volunteer_for(db, event, 7)
+        minor.age_group = AgeGroup.age_16_17
+        minor.guardian_info = "Kontaktperson Nur-Zur-Prüfung"
+        minor.guardian_document = b"%PDF-1.6 Fiktives-Dokument %%EOF"
+        minor.guardian_approved_at = utcnow()
+        contact = FutureContact(
+            email="nur-kontakt@example.invalid",
+            pronouns="sie",
+            consent_text="Fiktiver Nachweis für künftige Einsätze",
+            consented_at=utcnow(),
+            renewed=True,
+        )
+        db.add(contact)
+        db.flush()
+        db.add(
+            OutboxMessage(
+                future_contact_id=contact.id,
+                kind="contact_renewal",
+                subject="Erinnerungsmail",
+                recipient_email=contact.email,
+                body="Verlängerung /anmeldung/wiederkontakt/abc-privat",
+            )
+        )
+        db.commit()
+        email, contact_key, link_key = (
+            contact.email,
+            f"kontakt-{contact.id}",
+            contact.link_key,
+        )
+        minor_address, minor_id = minor.email, minor.id
+    response = client.post(
+        PATH + "/vorschau",
+        headers=ADMIN,
+        data={"addresses": email, "selected": contact_key, "identity_checked": True},
+    )
+    assert response.status_code == 200
+    assert "Fiktiver Nachweis für künftige Einsätze" in response.text
+    assert "Erinnerungsmail" in response.text and email in response.text
+    assert "abc-privat" not in response.text and link_key not in response.text
+    assert "Nur-Zur-Prüfung" not in response.text
+    response = client.post(
+        PATH + "/vorschau",
+        headers=ADMIN,
+        data={
+            "addresses": minor_address,
+            "selected": f"anmeldung-{minor_id}",
+            "identity_checked": True,
+        },
+    )
+    parser = PreviewText()
+    parser.feed(response.text)
+    assert response.status_code == 200
+    assert "Dokument abgelegt: Ja" in parser.report
+    assert "Nur-Zur-Prüfung" in response.text and "Nur-Zur-Prüfung" not in parser.report
+    assert "Fiktives-Dokument" not in response.text and email not in response.text
+    assert f"/admin/ehrenamtliche/{minor_id}/einwilligung/dokument" in response.text
