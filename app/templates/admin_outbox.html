@@ -44,6 +44,7 @@
     <article class="card mb-3">
       <div class="card-header">#{{ message.id }} · {{ message.kind }} · {{ message.created_at.strftime('%d.%m.%Y %H:%M') }} · {{ {'automatic':'automatisch','manual':'manuell'}[message.delivery_mode] if message.delivery_mode in ['automatic','manual'] else message.delivery_mode }} · {% if message.sent_at %}<span class="text-success">versendet {{ message.sent_at.strftime('%d.%m.%Y %H:%M') }}</span>{% elif message.attempted_at %}<span class="text-warning">Versuch über {{ message.attempted_via }} um {{ message.attempted_at.isoformat() }}. Status beim Versanddienst prüfen.</span>{% elif message.last_error %}<span class="text-danger">Fehler: {{ message.last_error }}</span>{% else %}<span class="text-muted">ausstehend</span>{% endif %}</div>
       <div class="card-body"><h2 class="h5">{{ message.subject }}</h2><p class="small text-muted">An: {{ message.recipient_email or 'Adresse aus Personendatensatz' }}</p><pre class="text-wrap">{{ message.body }}</pre>{% if not message.sent_at and not message.attempted_at and message.delivery_mode != 'disabled' %}<form method="post" action="/admin/outbox/{{ message.id }}/senden"><input type="hidden" name="transport" value="{{ transport }}"><button class="btn btn-primary" {% if not transport_ready %}disabled{% endif %}>Jetzt versenden</button></form>{% endif %}</div>
+      <div class="card-footer"><a class="btn btn-outline-danger" href="/admin/datenschutz/vorschau/message/{{ message.id }}">Mail löschen …</a></div>
     </article>
   {% else %}
     <p>Noch keine Nachrichten vorhanden.</p>

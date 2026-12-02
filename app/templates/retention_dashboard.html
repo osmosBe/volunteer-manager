@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Datenschutz</h1>
+<h2 class="h4">Löschregeln</h2>
+<p>Die Eventfrist beginnt mit der Archivierung, die Outboxfrist mit der erfolgreichen Übergabe an den Versanddienst und die Auditfrist mit dem Protokolleintrag. Bereits archivierte Veranstaltungen ohne belegten Archivierungszeitpunkt können einzeln geprüft werden.</p>
+{% for kind, title in rules.items() %}
+{% set policy = policies.get(kind) %}
+<section class="card card-body mb-3"><h3 class="h5">{{ title }}</h3>
+{% if policy %}<p>{{ modes[policy.mode] }} · {{ policy.days }} Tage{% if policy.recipient %} · {{ policy.recipient }}{% endif %}</p>
+<a href="{{ base }}/regeln/{{ kind }}">Fällige Einträge prüfen</a>{% else %}<p>Aus · Keine Regel gespeichert</p>{% endif %}
+{% if is_admin %}
+<form method="post" action="{{ base }}/regeln/{{ kind }}" class="row g-2 align-items-end mt-1">
+<label class="col">Frist in Tagen<input class="form-control" type="number" min="1" max="36500" name="days" required value="{{ policy.days if policy else '' }}"></label>
+<label class="col">Ausführung<select class="form-select" name="mode">{% for k,v in modes.items() %}<option value="{{ k }}" {% if policy and policy.mode == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+<label class="col">Zieladresse für Bestätigung<input class="form-control" type="email" name="recipient" value="{{ policy.recipient if policy and policy.recipient else '' }}"></label>
+<div class="col-auto"><button class="btn btn-outline-primary">Änderung prüfen</button></div>
+</form>
+{% endif %}</section>
+{% endfor %}
+<h2 class="h4">Vollständige Personenlöschung</h2>
+<form method="post" action="{{ base }}/person">
+<label>E-Mail-Adresse<input class="form-control" required name="email" type="email"></label>
+<button class="btn btn-outline-danger mt-2">Zugehörige Daten prüfen</button></form>
+{% endblock %}

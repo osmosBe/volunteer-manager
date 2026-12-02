@@ -8,6 +8,7 @@ services:
       APP_NAME: "${APP_NAME:-Volunteer Manager}"
       DATABASE_URL: "sqlite:////data/volunteer.db"
       APP_BASE_URL: "${APP_BASE_URL:-http://localhost:8000}"
+      RETENTION_SCHEDULER_ENABLED: "${RETENTION_SCHEDULER_ENABLED:-true}"
       MAIL_LINK_ALLOWED_HOSTS: "${MAIL_LINK_ALLOWED_HOSTS:-}"
       ENVIRONMENT: "production"
       ALLOW_INSECURE_AUTH: "${ALLOW_INSECURE_AUTH:-false}"

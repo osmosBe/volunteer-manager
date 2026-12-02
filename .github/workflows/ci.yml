@@ -20,7 +20,7 @@ jobs:
       - name: Lint
         run: ruff check .
       - name: Format check
-        run: black --check .
+        run: black --check --diff .
       - name: Test
         env:
           FORM_TEST_BROWSER: /usr/bin/google-chrome
@@ -75,7 +75,7 @@ jobs:
       - name: Verify PostgreSQL model semantics
         run: pytest tests/test_postgres_migrations.py
       - name: Verify concurrent registrations and check-ins on PostgreSQL
-        run: pytest tests/test_concurrent_bookings.py
+        run: pytest tests/test_concurrent_bookings.py tests/test_retention.py
 
   infrastructure:
     name: Infrastructure and bootstrap validation

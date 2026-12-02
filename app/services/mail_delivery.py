@@ -73,6 +73,16 @@ def set_outbox_transport(db: Session, transport: str) -> None:
     db.flush()
 
 
+def _deliverable_recipient():
+    return OutboxMessage.volunteer_id.in_(
+        select(Volunteer.id).where(Volunteer.anonymized_at.is_(None))
+    ) | (
+        OutboxMessage.volunteer_id.is_(None)
+        & (OutboxMessage.kind == "privacy_approval")
+        & OutboxMessage.recipient_email.is_not(None)
+    )
+
+
 def _reserve_delivery(
     db: Session, message_id: int, transport: str, *, automatic_only: bool
 ) -> None:
@@ -86,9 +96,7 @@ def _reserve_delivery(
             OutboxMessage.sent_at.is_(None),
             OutboxMessage.attempted_at.is_(None),
             OutboxMessage.delivery_mode.in_([AUTOMATIC, MANUAL]),
-            OutboxMessage.volunteer_id.in_(
-                select(Volunteer.id).where(Volunteer.anonymized_at.is_(None))
-            ),
+            _deliverable_recipient(),
         )
         .values(attempted_at=utcnow(), attempted_via=transport, last_error=None)
     )
@@ -272,9 +280,7 @@ def _pending_automatic_ids():
             OutboxMessage.sent_at.is_(None),
             OutboxMessage.attempted_at.is_(None),
             OutboxMessage.last_error.is_(None),
-            OutboxMessage.volunteer_id.in_(
-                select(Volunteer.id).where(Volunteer.anonymized_at.is_(None))
-            ),
+            _deliverable_recipient(),
         )
         .order_by(OutboxMessage.id)
     )

@@ -629,3 +629,46 @@ def test_manager_previews_unsaved_template_without_writing(permission_app):
             .count()
             == 0
         )
+
+
+def test_manager_can_remove_one_outbox_message_after_preview(permission_app):
+    from app.services.retention import deletion_scope
+
+    client, sessions = permission_app
+    headers = _role_header("Volunteer.Manager")
+    with sessions() as session:
+        ident = add_message(session).id
+    url = f"/admin/datenschutz/vorschau/message/{ident}"
+    assert client.get(url, headers=_role_header("Volunteer.CheckIn")).status_code == 403
+    assert client.get(url, headers=headers).status_code == 200
+    with sessions() as session:
+        scope = deletion_scope(session, "message", str(ident))
+        assert scope.counts
+    data = {"kind": "message", "target": str(ident), "digest": scope.digest}
+    assert (
+        client.post(
+            "/admin/datenschutz/bestaetigen", headers=headers, data=data
+        ).status_code
+        == 422
+    )
+    data["confirmed"] = "true"
+    assert (
+        client.post(
+            "/admin/datenschutz/bestaetigen", headers=headers, data=data
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            "/admin/datenschutz/bestaetigen", headers=headers, data=data
+        ).status_code
+        == 409
+    )
+    assert (
+        client.post(
+            "/admin/datenschutz/regeln/outbox",
+            headers=headers,
+            data={"mode": "off", "days": 7},
+        ).status_code
+        == 403
+    )
