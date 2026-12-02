@@ -20,6 +20,7 @@ from app.models import FutureContact, OutboxMessage, SMTPConfiguration, Voluntee
 from app.models.core import OutboxSettings, utcnow
 from app.services.email_addresses import EmailAddressError, validate_email_address
 from app.services.mail_templates import AUTOMATIC, MANUAL
+from app.services.participation import ConfirmationSnapshot
 
 BATCH_LIMIT = 25
 GUARDIAN_FORM_NAME = "Einwilligung-Blankoformular.pdf"
@@ -111,6 +112,7 @@ def _reserve_delivery(
     transport: str,
     *,
     automatic_only: bool,
+    confirmation: ConfirmationSnapshot | None = None,
     contact_key: str | None = None,
     recipient: str | None = None,
 ) -> ContactReservation | None:
@@ -128,6 +130,8 @@ def _reserve_delivery(
         )
         .values(attempted_at=utcnow(), attempted_via=transport, last_error=None)
     )
+    if confirmation is not None:
+        statement = statement.where(confirmation.matches_row())
     if automatic_only:
         statement = statement.where(
             OutboxMessage.delivery_mode == AUTOMATIC, OutboxMessage.last_error.is_(None)
@@ -273,11 +277,13 @@ def _send_smtp(
         _record_invalid_message(db, message.id, "smtp", "invalid_message")
         raise MailDeliveryError("Ungültige E-Mail-Daten.") from exc
 
+    confirmation = ConfirmationSnapshot.from_message(message, recipient)
     reservation = _reserve_delivery(
         db,
         message.id,
         "smtp",
         automatic_only=automatic_only,
+        confirmation=confirmation,
         contact_key=message.contact_mail_key,
         recipient=recipient,
     )
@@ -303,6 +309,10 @@ def _send_smtp(
             if configuration.username:
                 server.login(configuration.username, password or "")
             _before_contact_handoff(db, reservation)
+            if confirmation and not confirmation.permits_handoff(db):
+                raise MailDeliveryError(
+                    "Diese Teilnahmebestätigung ist nicht mehr gültig."
+                )
             submitting = True
             try:
                 server.send_message(email)
@@ -355,16 +365,20 @@ def _send_graph(
         _record_invalid_message(db, message.id, "graph", "invalid_message")
         raise MailDeliveryError("Ungültige E-Mail-Daten.") from exc
 
+    confirmation = ConfirmationSnapshot.from_message(message, recipient)
     reservation = _reserve_delivery(
         db,
         message.id,
         "graph",
         automatic_only=automatic_only,
+        confirmation=confirmation,
         contact_key=message.contact_mail_key,
         recipient=recipient,
     )
     try:
         _before_contact_handoff(db, reservation)
+        if confirmation and not confirmation.permits_handoff(db):
+            raise MailDeliveryError("Diese Teilnahmebestätigung ist nicht mehr gültig.")
         result = service.send(mail)
     except ValueError as exc:
         message.last_error = "submission_unknown"

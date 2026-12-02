@@ -67,6 +67,23 @@ def test_upgrade_preserves_existing_registration(tmp_path):
                         'fixture@example.invalid', 'automatic', CURRENT_TIMESTAMP)
                 """))
 
+    custom_body = "Eigene Nachricht mit {shift_title} und {event_name}."
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE mail_templates SET body_template = :body "
+                "WHERE key = 'waitlist_promoted'"
+            ),
+            {"body": custom_body},
+        )
+        # The second template keeps its original body and a customized delivery mode.
+        conn.execute(
+            text(
+                "UPDATE mail_templates SET delivery_mode = 'manual' "
+                "WHERE key = 'email_changed_verification'"
+            )
+        )
+
     head = ScriptDirectory.from_config(Config("alembic.ini")).get_current_head()
     for _ in range(2):
         upgrade("head")
@@ -88,6 +105,29 @@ def test_upgrade_preserves_existing_registration(tmp_path):
                     FROM outbox_messages WHERE id = 55
                     """)).one()
             assert tuple(waiting) == ("automatic", None, None, None, None)
+            assert (
+                conn.scalar(
+                    text(
+                        "SELECT body_template FROM mail_templates "
+                        "WHERE key = 'waitlist_promoted'"
+                    )
+                )
+                == custom_body
+            )
+            body, mode = conn.execute(
+                text(
+                    "SELECT body_template, delivery_mode FROM mail_templates "
+                    "WHERE key = 'email_changed_verification'"
+                )
+            ).one()
+            assert "Die Änderung deiner Adresse hat keinen Einfluss" in body
+            assert mode == "manual"
+            assert conn.execute(text("""
+                    SELECT participation_source, participation_requested_at,
+                           participation_confirmed_at
+                    FROM volunteers WHERE id = 22
+                    """)).one() == (None, None, None)
+            assert conn.scalar(text("SELECT count(*) FROM outbox_messages")) == 1
             record = conn.execute(text("""
                     SELECT e.slug, e.status, v.email, v.status, s.title,
                            a.assignment_status, a.eligibility_status, a.source,

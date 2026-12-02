@@ -1,6 +1,8 @@
 {% extends "base.html" %}
 {% from "components/form_errors.html" import form_error_summary %}
+{% from "components/participation.html" import email_status, participation, guardian_status, registration_labels, assignment_labels, confirmation_feedback %}
 {% block content %}
+{{ confirmation_feedback(request.query_params.get('teilnahmeversand')) }}
 <div class="d-flex justify-content-between align-items-center">
   <h1>Ehrenamtliche</h1>
   <a class="btn btn-primary" href="/admin/ehrenamtliche/neu">Person anlegen</a>
@@ -8,19 +10,19 @@
 
 {{ form_error_summary(filter_error, {}, "volunteer-filter-errors") }}
 <form class="row g-2 mb-3" method="get">
-  <div class="col-md-4">
+  <div class="col-md-5 col-xl-3">
     <label class="visually-hidden" for="volunteer-query">Suche</label>
     <input
       class="form-control"
       id="volunteer-query"
-      name="query"
+      name="query" data-field-indicator="off"
       value="{{ query }}"
       placeholder="Name, E-Mail oder Telefonnummer"
     >
   </div>
-  <div class="col-md-3">
+  <div class="col-md-4 col-xl-2">
     <label class="visually-hidden" for="volunteer-event">Veranstaltung</label>
-    <select class="form-select" id="volunteer-event" name="event_id">
+    <select class="form-select" id="volunteer-event" name="event_id" data-field-indicator="off">
       <option value="">Alle Veranstaltungen</option>
       {% for event in events %}
         <option value="{{ event.id }}" {% if event_id == event.id %}selected{% endif %}>{{ event.name }}</option>
@@ -29,26 +31,34 @@
   </div>
   <div class="col-md-2">
     <label class="visually-hidden" for="assignment-status">Zuteilungsstatus</label>
-    <select class="form-select" id="assignment-status" name="assignment_status">
+    <select class="form-select" id="assignment-status" name="assignment_status" data-field-indicator="off">
       <option value="">Alle Zuteilungsstatus</option>
       {% for status in assignment_statuses %}
-        <option value="{{ status.value }}" {% if assignment_status == status.value %}selected{% endif %}>{{ status.value }}</option>
+        <option value="{{ status.value }}" {% if assignment_status == status.value %}selected{% endif %}>{{ assignment_labels[status.value] }}</option>
       {% endfor %}
     </select>
   </div>
   <div class="col-md-2">
     <label class="visually-hidden" for="email-status">E-Mail-Status</label>
-    <select class="form-select" id="email-status" name="email_verified">
+    <select class="form-select" id="email-status" name="email_verified" data-field-indicator="off">
       <option value="">Alle E-Mail-Status</option>
       <option value="verified" {% if email_verified == 'verified' %}selected{% endif %}>E-Mail bestätigt</option>
       <option value="pending" {% if email_verified == 'pending' %}selected{% endif %}>Bestätigung offen</option>
     </select>
   </div>
-  <div class="col-md-1">
+  <div class="col-md-2">
+    <label class="visually-hidden" for="participation-status">Teilnahme</label>
+    <select class="form-select" id="participation-status" name="participation_status" data-field-indicator="off">
+      <option value="">Alle Teilnahmen</option>
+      <option value="requested" {% if participation_status == 'requested' %}selected{% endif %}>Aktuell angefragt</option>
+      <option value="confirmed" {% if participation_status == 'confirmed' %}selected{% endif %}>Aktuell manuell bestätigt</option>
+    </select>
+  </div>
+  <div class="col-md-auto">
     <button class="btn btn-primary w-100">Filtern</button>
   </div>
   <div class="col-12 form-check ms-2">
-    <input class="form-check-input" type="checkbox" name="u18" value="true" id="u18" {% if u18 %}checked{% endif %}>
+    <input class="form-check-input" type="checkbox" data-field-indicator="off" name="u18" value="true" id="u18" {% if u18 %}checked{% endif %}>
     <label class="form-check-label" for="u18">nur U18</label>
   </div>
   <div class="col-12">
@@ -56,6 +66,11 @@
   </div>
 </form>
 
+{% for volunteer in volunteers if volunteer.participation_approval_block is none %}
+  <form id="approve-{{ volunteer.id }}" data-validation="off" method="post" action="/admin/ehrenamtliche/{{ volunteer.id }}/teilnahme-bestaetigen">
+    <input type="hidden" name="return_to" value="list">
+  </form>
+{% endfor %}
 <form method="post" action="/admin/ehrenamtliche/bulk">
   <div class="card card-body mb-3">
     <div class="row g-2 align-items-center">
@@ -65,12 +80,12 @@
           <option value="">Bitte wählen</option>
           <optgroup label="Personenstatus">
             {% for status in volunteer_statuses %}
-              <option value="volunteer_status|{{ status.value }}">Personenstatus → {{ status.value }}</option>
+              <option value="volunteer_status|{{ status.value }}">Personenstatus → {{ registration_labels[status.value] }}</option>
             {% endfor %}
           </optgroup>
           <optgroup label="Zuteilungsstatus">
             {% for status in assignment_statuses if status.value not in ['checked_in'] %}
-              <option value="assignment_status|{{ status.value }}">aktive Zuteilungen → {{ status.value }}</option>
+              <option value="assignment_status|{{ status.value }}">aktive Zuteilungen → {{ assignment_labels[status.value] }}</option>
             {% endfor %}
           </optgroup>
           <optgroup label="Briefing bestätigt">
@@ -81,7 +96,7 @@
         </select>
       </div>
       <div class="col-md-3">
-        <button class="btn btn-warning w-100 mt-md-4">Bulk-Aktion anwenden</button>
+        <button class="btn btn-warning w-100 mt-md-4">Auf Auswahl anwenden</button>
       </div>
     </div>
   </div>
@@ -91,21 +106,29 @@
     data-required-group="volunteer_ids"
     data-required-message="Bitte wähle mindestens eine Person aus."
   >
-    <legend class="h5">Personen auswählen</legend>
+    <legend class="h5">Anmeldungen ({{ volunteers|length }})</legend>
     <div class="list-group">
       {% for volunteer in volunteers %}
-        <label class="list-group-item d-flex gap-3 align-items-start">
-          <input class="form-check-input mt-1" type="checkbox" name="volunteer_ids" value="{{ volunteer.id }}" aria-label="{{ volunteer.first_name }} {{ volunteer.last_name }} auswählen">
-          <span class="flex-grow-1">
-            <a href="/admin/ehrenamtliche/{{ volunteer.id }}"><strong>{{ volunteer.first_name }} {{ volunteer.last_name }}</strong></a><br>
-            <span class="text-muted">{{ volunteer.email }}{% if volunteer.phone %} · {{ volunteer.phone }}{% endif %} · {{ volunteer.status.value }}</span>
-            {% if volunteer.email_verified_at %}
-              <span class="badge text-bg-success">E-Mail bestätigt</span>
-            {% else %}
-              <span class="badge text-bg-warning">E-Mail offen</span>
-            {% endif %}
-          </span>
-        </label>
+        <article class="list-group-item py-3" aria-labelledby="registration-{{ volunteer.id }}">
+          <div class="d-flex align-items-start gap-3">
+            <input class="form-check-input flex-shrink-0 mt-1" type="checkbox" name="volunteer_ids" value="{{ volunteer.id }}" aria-label="{{ volunteer.first_name }} {{ volunteer.last_name }} auswählen">
+            <div class="row g-2 flex-grow-1 align-items-start">
+              <div class="col-md-5">
+                <h2 class="h6 mb-1" id="registration-{{ volunteer.id }}"><a href="/admin/ehrenamtliche/{{ volunteer.id }}">{{ volunteer.first_name }} {{ volunteer.last_name }}</a></h2>
+                <div>{{ volunteer.event.name }}</div>
+                <div class="text-break text-muted small">{{ volunteer.email }}{% if volunteer.phone %} · {{ volunteer.phone }}{% endif %}</div>
+              </div>
+              <div class="col-md-3">
+                <div class="small mb-1">Status: {{ registration_labels[volunteer.status.value] }}</div>
+                {{ email_status(volunteer) }}
+                {{ guardian_status(volunteer, link=true) }}
+              </div>
+              <div class="col-md-4">
+                {{ participation(volunteer, in_list=true) }}
+              </div>
+            </div>
+          </div>
+        </article>
       {% else %}
         <p>Keine Ehrenamtlichen gefunden.</p>
       {% endfor %}

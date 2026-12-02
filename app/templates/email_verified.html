@@ -7,6 +7,7 @@
       Danke, {{ volunteer.first_name }}. Deine E-Mail-Adresse für
       <strong>{{ volunteer.event.name }}</strong> ist jetzt verifiziert.
     </p>
+    {% if volunteer.participation_pending and volunteer.participation_current %}<p>Deine Teilnahme ist angefragt. Das Veranstaltungsteam prüft deine Anmeldung.</p>{% endif %}
     <a class="btn btn-primary" href="/">Zu den Veranstaltungen</a>
   </section>
 {% endblock %}

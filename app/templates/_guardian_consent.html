@@ -1,4 +1,4 @@
-<section class="card card-body mb-4">
+<section id="einwilligung" class="card card-body mb-4">
   <h2 class="h4">Einwilligung der erziehungsberechtigten Person</h2>
   {% if volunteer.age_group.value != "adult" %}
     <p>Geburtsdatum: {{ volunteer.birth_date.strftime('%d.%m.%Y') if volunteer.birth_date else 'nicht hinterlegt' }}</p>

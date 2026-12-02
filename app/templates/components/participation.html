@@ -1,0 +1,73 @@
+{% set registration_labels = {
+  'submitted': 'Eingegangen', 'needs_more_info': 'Rückfrage offen',
+  'orga_review': 'In Prüfung', 'orga_approved': 'Organisatorisch freigegeben',
+  'police_export_required': 'Polizeiexport ausstehend', 'police_exported': 'Polizeiexport erfolgt',
+  'police_cleared': 'Polizeilich freigegeben', 'assigned': 'Zugewiesen',
+  'rejected': 'Abgelehnt', 'blocked': 'Gesperrt', 'archived': 'Archiviert',
+  'deleted_operational_data': 'Anonymisiert'
+} %}
+{% set assignment_labels = {
+  'proposed': 'Vorgeschlagen', 'pending': 'Offen', 'confirmed': 'Bestätigt',
+  'waitlisted': 'Warteliste', 'cancelled': 'Storniert', 'rejected': 'Abgelehnt',
+  'checked_in': 'Eingecheckt', 'attended': 'Teilgenommen', 'no_show': 'Nicht erschienen'
+} %}
+
+{% macro email_status(volunteer) %}
+  {% if volunteer.email_verified_at %}
+    <span class="badge text-bg-success">E-Mail bestätigt</span>
+  {% else %}
+    <span class="badge text-bg-warning">E-Mail-Bestätigung offen</span>
+  {% endif %}
+{% endmacro %}
+
+{% macro guardian_status(volunteer, link=false) %}
+  {% if volunteer.age_group.value != 'adult' %}
+    <div class="mt-1">
+      <span class="badge text-bg-light border">U18</span>
+      {% if not volunteer.anonymized_at %}
+        {% if volunteer.guardian_has_document and volunteer.guardian_approved_at %}
+          <span class="small">Einwilligung geprüft</span>
+        {% elif not volunteer.guardian_has_document %}
+          {% if link %}<a class="small" href="/admin/ehrenamtliche/{{ volunteer.id }}#einwilligung">Dokument fehlt</a>
+          {% else %}<span class="small">Dokument fehlt</span>{% endif %}
+        {% else %}
+          {% if link %}<a class="small" href="/admin/ehrenamtliche/{{ volunteer.id }}#einwilligung">Dokument prüfen</a>
+          {% else %}<span class="small">Dokument prüfen</span>{% endif %}
+        {% endif %}
+      {% endif %}
+    </div>
+  {% endif %}
+{% endmacro %}
+
+{% macro participation(volunteer, in_list=false) %}
+  <div class="fw-semibold{% if volunteer.participation_confirmed_at %} text-success{% endif %}">{{ volunteer.participation_label }}</div>
+  {% if volunteer.participation_approval_block is none %}
+    {% if volunteer.participation_source == 'admin' %}
+      <div class="small text-muted text-break">Vom Team erfasst. Bestätigung an {{ volunteer.email }}.</div>
+    {% endif %}
+    {% if in_list %}
+      <button type="submit" form="approve-{{ volunteer.id }}" class="btn btn-outline-primary btn-sm mt-1">Teilnahme bestätigen</button>
+    {% else %}
+      <form method="post" action="/admin/ehrenamtliche/{{ volunteer.id }}/teilnahme-bestaetigen">
+        <button type="submit" class="btn btn-primary mt-2">Teilnahme bestätigen</button>
+      </form>
+    {% endif %}
+  {% elif volunteer.participation_requested_at and not volunteer.participation_confirmed_at %}
+    <div class="small text-muted">{{ volunteer.participation_approval_block }}</div>
+  {% endif %}
+{% endmacro %}
+
+{% macro confirmation_feedback(outcome) %}
+  {% set notices = {
+    'versendet': 'Teilnahme fix bestätigt. Die Bestätigungsmail wurde zum Versand übergeben.',
+    'manuell': 'Teilnahme fix bestätigt. Die Bestätigungsmail wartet in der Outbox auf manuellen Versand.',
+    'ausstehend': 'Teilnahme fix bestätigt. Die Bestätigungsmail liegt in der Outbox. Bitte prüfe dort den Versandstatus.',
+    'bereits-bestaetigt': 'Die Teilnahme war bereits fix bestätigt.'
+  } %}
+  {% if outcome in notices %}
+    <p class="alert {{ 'alert-warning' if outcome in ['manuell','ausstehend'] else 'alert-success' }}" role="status">
+      {{ notices[outcome] }}
+      {% if outcome in ['manuell','ausstehend'] %}<a class="alert-link" href="/admin/outbox">Outbox öffnen</a>{% endif %}
+    </p>
+  {% endif %}
+{% endmacro %}

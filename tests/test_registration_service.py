@@ -20,7 +20,7 @@ from app.models import (
     ShiftStatus,
     VolunteerStatus,
 )
-from app.services.admin import anonymize_volunteer
+from app.services.admin import anonymize_volunteer, reject_volunteer
 from app.services.edit_recovery import redeem_edit_link, request_edit_link
 from app.services.mail_links import set_mail_origin
 from app.services.registrations import (
@@ -438,3 +438,39 @@ def test_address_collision_preserves_assignments_and_other_events(db):
         ).volunteer.event_id
         == another.id
     )
+
+
+@pytest.mark.parametrize("action", ["email_change", "rejection"])
+@pytest.mark.parametrize("state", ["pending", "attempted", "sent"])
+def test_obsolete_participation_notice_preserves_delivery_history(db, action, state):
+    event, first, _ = make_event_and_shifts(db)
+    person = create_registration(db, event, registration_data(), [first.id]).volunteer
+    instant = datetime.now(timezone.utc)
+    notice = OutboxMessage(
+        volunteer_id=person.id,
+        kind="participation_confirmed",
+        recipient_email=person.email,
+        subject="Zusagemail",
+        body="Fiktiver Inhalt",
+        delivery_mode="manual",
+        attempted_at=instant if state != "pending" else None,
+        attempted_via="smtp" if state != "pending" else None,
+        sent_at=instant if state == "sent" else None,
+        last_error="submission_unknown" if state == "attempted" else None,
+    )
+    db.add(notice)
+    db.commit()
+    before = (notice.attempted_at, notice.sent_at, notice.last_error)
+
+    if action == "email_change":
+        update_registration(
+            db, person, registration_data("neu@example.invalid"), [first.id]
+        )
+    else:
+        reject_volunteer(db, person, "Fiktiver Test")
+    db.refresh(notice)
+    if state == "pending":
+        assert notice.delivery_mode == "disabled"
+    else:
+        assert notice.delivery_mode == "manual"
+        assert (notice.attempted_at, notice.sent_at, notice.last_error) == before

@@ -495,8 +495,7 @@ def public_assignment_qr(
         (
             item
             for item in volunteer.assignments
-            if item.id == assignment_id
-            and item.assignment_status.value in {"confirmed", "checked_in"}
+            if item.id == assignment_id and item.offers_checkin_qr
         ),
         None,
     )

@@ -2,6 +2,7 @@
 {% from "components/form_errors.html" import field_error, form_error_summary %}
 {% block content %}
   <h1>Anmeldung bearbeiten: {{ event.name }}</h1>
+  <p>Teilnahme: <strong>{{ volunteer.participation_label }}</strong></p>
   {{ form_error_summary(error, field_errors, "registration-edit-errors") }}
   <form method="post" class="needs-validation" novalidate>
     <fieldset class="mb-4" id="shift-selection" tabindex="-1" data-required-group="shift_ids" data-required-message="Bitte wähle mindestens eine Schicht aus."{% if field_errors.get('shift_ids') %} aria-invalid="true" aria-describedby="shift_ids-error"{% endif %}><legend class="h3">Schichten auswählen</legend>

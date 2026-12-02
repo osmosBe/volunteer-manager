@@ -9,7 +9,16 @@ from sqlalchemy.orm import sessionmaker
 from app.database.base import Base
 from app.database.session import create_database_engine, get_db
 from app.main import app
-from app.models import Event, EventStatus, OutboxMessage, Role, Shift, ShiftStatus, Team
+from app.models import (
+    Event,
+    EventStatus,
+    OutboxMessage,
+    Role,
+    Shift,
+    ShiftStatus,
+    Team,
+    Volunteer,
+)
 
 
 class _PageAssets(HTMLParser):
@@ -208,14 +217,15 @@ def test_public_registration_and_cancellation_flow(tmp_path):
             assert b"Bootstrap" in asset.content
         assert "Infopoint" in confirmation.text
         assert "Bitte bestätige deine E-Mail-Adresse" in confirmation.text
-        assert "/zuteilungen/1/qr.svg" in confirmation.text
-        qr_response = client.get(
-            f"/anmeldung/{confirmation_url.split('/')[2]}/zuteilungen/1/qr.svg"
-        )
-        assert qr_response.status_code == 200
-        assert qr_response.headers["content-type"].startswith("image/svg+xml")
-        assert qr_response.headers["cache-control"] == "no-store"
-        assert b"alex@example.org" not in qr_response.content
+        qr_path = f"/anmeldung/{confirmation_url.split('/')[2]}/zuteilungen/1/qr.svg"
+        assert "Teilnahme angefragt" in confirmation.text
+        assert qr_path not in confirmation.text
+        assert client.get(qr_path).status_code == 404
+        assert client.get("/admin/zuteilungen/1/qr.svg").status_code == 404
+        assert "Jetzt einchecken" not in client.get("/admin/check-in/scan/1").text
+        print_path = "/admin/veranstaltungen/1/druck"
+        assert "Alex" not in client.get(f"{print_path}/check-in").text
+        assert "Alex" not in client.get(f"{print_path}/qr-check-in").text
         with Session() as db:
             verification_message = db.scalar(
                 select(OutboxMessage).where(OutboxMessage.kind == "email_verification")
@@ -227,7 +237,27 @@ def test_public_registration_and_cancellation_flow(tmp_path):
         verified = client.get(f"/anmeldung/email-bestaetigen/{token_match.group(1)}")
         assert verified.status_code == 200
         assert "E-Mail-Adresse bestätigt" in verified.text
-        assert "Deine E-Mail-Adresse ist bestätigt" in client.get(confirmation_url).text
+        after_verification = client.get(confirmation_url).text
+        assert "Deine E-Mail-Adresse ist bestätigt" in after_verification
+        assert (
+            "Teilnahme angefragt" in after_verification
+            and qr_path not in after_verification
+        )
+        assert "Teilnahme ist angefragt" in verified.text
+        # The manager decision itself is exercised by the participation workflow tests.
+        with Session() as db:
+            record = db.scalars(select(Volunteer)).one()
+            record.participation_confirmed_at = datetime.now(timezone.utc)
+            db.commit()
+        assert qr_path in client.get(confirmation_url).text
+        qr_response = client.get(qr_path)
+        assert qr_response.status_code == 200
+        assert qr_response.headers["content-type"].startswith("image/svg+xml")
+        assert qr_response.headers["cache-control"] == "no-store"
+        assert b"alex@example.org" not in qr_response.content
+        assert client.get("/admin/zuteilungen/1/qr.svg").status_code == 200
+        assert "Alex" in client.get(f"{print_path}/check-in").text
+        assert "Alex" in client.get(f"{print_path}/qr-check-in").text
         assert (
             client.get(
                 f"/anmeldung/email-bestaetigen/{token_match.group(1)}"

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>Bitte schau in dein Postfach</h1>
-<p>Bei einer neuen Anmeldung für {{ event.name }} erhältst du deine Links per E-Mail. Hast du dich schon angemeldet, verwende den Verwaltungslink aus deiner bisherigen Nachricht.</p>
+<p>Bei einer neuen Anmeldung für {{ event.name }} erhältst du deine Links per E-Mail. Über deine Teilnahme entscheidet das Veranstaltungsteam. Hast du dich schon angemeldet, verwende den Verwaltungslink aus deiner bisherigen Nachricht.</p>
 <p><a href="{{ request.app.url_path_for('edit_link_form', slug=event.slug) }}">Verwaltungslink erneut anfordern</a></p>
 {% endblock %}
