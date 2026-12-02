@@ -5,9 +5,10 @@ from hashlib import sha256
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from fastapi.responses import RedirectResponse, Response
+from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
+from app.api.pdf_documents import download_pdf, read_pdf
 from app.auth.models import AuthenticatedUser
 from app.auth.permissions import require_admin_access
 from app.database.session import get_db, lock_for_update
@@ -22,7 +23,7 @@ router = APIRouter(
 )
 Manager = Annotated[AuthenticatedUser, Depends(require_admin_access("manager"))]
 DatabaseSession = Annotated[Session, Depends(get_db)]
-MAX_PDF_BYTES = 5 * 1024 * 1024
+MAX_SIGNED_PDF_MIB = 5
 
 
 def _registration(db: Session, volunteer_id: int, *, for_update: bool) -> Volunteer:
@@ -46,13 +47,9 @@ def save_guardian_consent(
     guardian_info: Annotated[str, Form(max_length=500)] = "",
     document: Annotated[UploadFile | None, File()] = None,
 ):
-    data = None
-    if document is not None:
-        data = document.file.read(MAX_PDF_BYTES + 1)
-        if len(data) > MAX_PDF_BYTES:
-            raise HTTPException(413, "Die PDF-Datei darf höchstens 5 MiB groß sein.")
-        if not data.startswith(b"%PDF-") or b"%%EOF" not in data[-1024:]:
-            raise HTTPException(422, "Bitte eine PDF-Datei auswählen.")
+    data = (
+        read_pdf(document, max_mib=MAX_SIGNED_PDF_MIB) if document is not None else None
+    )
     volunteer = _registration(db, volunteer_id, for_update=True)
     new_info = guardian_info.strip() or None
     if volunteer.guardian_info != new_info or data is not None:
@@ -72,16 +69,7 @@ def download_guardian_document(
     volunteer = _registration(db, volunteer_id, for_update=False)
     if not volunteer.guardian_document:
         raise HTTPException(404)
-    return Response(
-        volunteer.guardian_document,
-        media_type="application/pdf",
-        headers={
-            "Content-Disposition": 'attachment; filename="einwilligung.pdf"',
-            "Cache-Control": "private, no-store",
-            "X-Content-Type-Options": "nosniff",
-            "Content-Security-Policy": "default-src 'none'; sandbox",
-        },
-    )
+    return download_pdf(volunteer.guardian_document, "einwilligung.pdf")
 
 
 @router.post("/freigeben")

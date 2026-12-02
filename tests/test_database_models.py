@@ -269,22 +269,23 @@ def test_neutral_branding_migration_updates_existing_defaults(tmp_path):
                 "updated_at": now,
             },
         )
-        db.add_all(
-            [
-                SMTPConfiguration(
-                    host="smtp.example.invalid",
-                    from_email="sender@example.invalid",
-                    from_name=f"{legacy_brand} Volunteer Management",
-                ),
-                MailTemplate(
-                    key="legacy_branding_test",
-                    name="Legacy branding test",
-                    trigger_description="Migration test",
-                    subject_template="Test",
-                    body_template=f"Message from {legacy_brand}",
-                    delivery_mode="manual",
-                ),
-            ]
+        db.add(
+            SMTPConfiguration(
+                host="smtp.example.invalid",
+                from_email="sender@example.invalid",
+                from_name=f"{legacy_brand} Volunteer Management",
+            )
+        )
+        # Populate revision 0013 with only the fields that existed at that point.
+        db.execute(
+            text(
+                "INSERT INTO mail_templates "
+                "(key, name, trigger_description, subject_template, body_template, "
+                "delivery_mode, created_at, updated_at) VALUES "
+                "('legacy_branding_test', 'Legacy branding test', 'Migration test', "
+                "'Test', :body, 'manual', :now, :now)"
+            ),
+            {"body": f"Message from {legacy_brand}", "now": now},
         )
         db.commit()
     engine.dispose()
@@ -307,6 +308,7 @@ def test_neutral_branding_migration_updates_existing_defaults(tmp_path):
         assert event.public_meeting_point == "Demo-Infostand"
         assert legacy_brand not in smtp.from_name
         assert legacy_brand not in template.body_template
+        assert template.blank_guardian_form is None
     smtp_columns = {
         column["name"]: column
         for column in inspect(engine).get_columns("smtp_configurations")

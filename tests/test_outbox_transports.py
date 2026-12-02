@@ -214,3 +214,31 @@ def test_styled_graph_contains_original_text_and_html(tmp_path, graph):
         )
         assert email["To"] == message.recipient_email
         assert_alternatives(email, message)
+
+
+@pytest.mark.parametrize("styled", [False, True])
+def test_blank_guardian_form_is_the_only_graph_attachment(tmp_path, graph, styled):
+    from tests.test_guardian_consent import PDF
+
+    requests, responses = graph
+    with build_mail_database(tmp_path)() as db:
+        message = add_message(db)
+        message.kind = "guardian_consent"
+        message.blank_guardian_form = PDF
+        if styled:
+            message.html_body = "<p>Einwilligung</p>"
+        set_outbox_transport(db, "graph")
+        db.commit()
+        responses.append(202)
+        send_outbox_message(db, message)
+        if styled:
+            mail = BytesParser(policy=policy.default).parsebytes(
+                base64.b64decode(requests[0].content)
+            )
+            (attachment,) = mail.iter_attachments()
+            assert attachment.get_content_type() == "application/pdf"
+            assert attachment.get_payload(decode=True) == PDF
+        else:
+            (attachment,) = json.loads(requests[0].content)["message"]["attachments"]
+            assert attachment["contentType"] == "application/pdf"
+            assert base64.b64decode(attachment["contentBytes"]) == PDF

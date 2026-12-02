@@ -10,7 +10,7 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.config.settings import get_settings
-from app.mail.models import MailMessage, MailRecipient
+from app.mail.models import MailAttachment, MailMessage, MailRecipient
 from app.mail.service import (
     MailConfigurationError,
     get_outbox_graph_service,
@@ -22,6 +22,7 @@ from app.services.email_addresses import EmailAddressError, validate_email_addre
 from app.services.mail_templates import AUTOMATIC, MANUAL
 
 BATCH_LIMIT = 25
+GUARDIAN_FORM_NAME = "Einwilligung-Blankoformular.pdf"
 
 
 class MailDeliveryError(RuntimeError):
@@ -261,6 +262,13 @@ def _send_smtp(
         email.set_content(message.body)
         if message.html_body is not None:
             email.add_alternative(message.html_body, subtype="html")
+        if message.kind == "guardian_consent" and message.blank_guardian_form:
+            email.add_attachment(
+                message.blank_guardian_form,
+                maintype="application",
+                subtype="pdf",
+                filename=GUARDIAN_FORM_NAME,
+            )
     except ValueError as exc:
         _record_invalid_message(db, message.id, "smtp", "invalid_message")
         raise MailDeliveryError("Ungültige E-Mail-Daten.") from exc
@@ -329,6 +337,17 @@ def _send_graph(
             subject=message.subject,
             text_body=message.body,
             html_body=message.html_body,
+            attachments=(
+                [
+                    MailAttachment(
+                        filename=GUARDIAN_FORM_NAME,
+                        content_type="application/pdf",
+                        content=message.blank_guardian_form,
+                    )
+                ]
+                if message.kind == "guardian_consent" and message.blank_guardian_form
+                else []
+            ),
         )
     except MailConfigurationError as exc:
         raise MailDeliveryError("Ungültige Graph-Konfiguration.") from exc

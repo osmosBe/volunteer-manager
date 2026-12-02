@@ -578,6 +578,9 @@ class OutboxMessage(Base):
     subject: Mapped[str] = mapped_column(String(255), nullable=False)
     body: Mapped[str] = mapped_column(Text, nullable=False)
     html_body: Mapped[str | None] = mapped_column(Text)
+    blank_guardian_form: Mapped[bytes | None] = mapped_column(
+        LargeBinary, deferred=True
+    )
     recipient_email: Mapped[str | None] = mapped_column(String(255))
     delivery_mode: Mapped[str] = mapped_column(
         String(20), default="manual", nullable=False
@@ -627,6 +630,10 @@ class MailTemplate(TimestampMixin, Base):
     trigger_description: Mapped[str] = mapped_column(String(500), nullable=False)
     subject_template: Mapped[str] = mapped_column(String(255), nullable=False)
     body_template: Mapped[str] = mapped_column(Text, nullable=False)
+    blank_guardian_form: Mapped[bytes | None] = mapped_column(
+        LargeBinary, deferred=True
+    )
+    has_blank_guardian_form = column_property(blank_guardian_form.is_not(None))
     delivery_mode: Mapped[str] = mapped_column(
         String(20), default="manual", nullable=False
     )

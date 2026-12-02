@@ -327,3 +327,31 @@ def test_anonymized_recipient_cannot_receive_a_pending_snapshot(tmp_path, monkey
         assert not FakeSMTP.sent_messages
         assert row.attempted_at is None
         assert row.sent_at is None
+
+
+def test_smtp_only_attaches_blank_form_for_guardian_request(monkeypatch, tmp_path):
+    from tests.test_guardian_consent import PDF
+
+    monkeypatch.setattr(smtplib, "SMTP", FakeSMTP)
+    FakeSMTP.sent_messages.clear()
+    with build_mail_database(tmp_path)() as db:
+        db.add(
+            SMTPConfiguration(
+                host="relay.invalid",
+                port=25,
+                use_starttls=False,
+                from_email="team@example.org",
+                enabled=True,
+            )
+        )
+        guardian = add_message(db)
+        guardian.kind = "guardian_consent"
+        guardian.blank_guardian_form = PDF
+        guardian.html_body = "<p>Einwilligung</p>"
+        db.commit()
+        send_outbox_message(db, guardian)
+        (mail,) = FakeSMTP.sent_messages
+        (attachment,) = mail.iter_attachments()
+        assert attachment.get_content_type() == "application/pdf"
+        assert attachment.get_payload(decode=True) == PDF
+        assert mail.get_body().get_content_type() == "text/html"

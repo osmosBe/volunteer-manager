@@ -38,6 +38,23 @@
       </div>
       <iframe hidden sandbox title="Mailvorschau – {{ template.name }}" name="preview-{{ template.key }}" class="mail-template-preview mt-2"></iframe>
     </form>
+    {% if template.key == 'guardian_consent' %}
+      <section id="guardian-form" class="card card-body mb-3">
+        <h3 class="h5">Blankoformular für die Einwilligung</h3>
+        <p>Das Formular wird an neue Einwilligungsanfragen angehängt. Hier gehört die unausgefüllte Vorlage eurer Organisation hinein. Unterschriebene Rückläufe werden bei der jeweiligen Anmeldung abgelegt.</p>
+        <form method="post" enctype="multipart/form-data" action="/admin/einstellungen/mail-templates/guardian_consent/blankoformular">
+          <label class="form-label" for="blank-guardian-pdf">Unausgefülltes PDF (max. 1 MiB)</label>
+          <input class="form-control mb-2" id="blank-guardian-pdf" name="document" type="file" accept="application/pdf" required>
+          <button class="btn btn-primary">Blankoformular speichern</button>
+        </form>
+        {% if template.has_blank_guardian_form %}
+          <form class="d-flex flex-wrap gap-2 mt-2" method="post" action="/admin/einstellungen/mail-templates/guardian_consent/blankoformular">
+            <a class="btn btn-outline-secondary" href="/admin/einstellungen/mail-templates/guardian_consent/blankoformular">Hinterlegtes PDF herunterladen</a>
+            <button class="btn btn-outline-danger" name="remove" value="true">Blankoformular entfernen</button>
+          </form>
+        {% endif %}
+      </section>
+    {% endif %}
   {% endfor %}
   <datalist id="mail-template-targets">
     {% for key in placeholders if key.endswith('_url') %}<option value="{{ '{' ~ key ~ '}' }}"></option>{% endfor %}
