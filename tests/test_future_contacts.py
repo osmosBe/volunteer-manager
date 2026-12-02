@@ -3,17 +3,19 @@ from datetime import timedelta
 from threading import Barrier
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.models import Event, FutureContact, OutboxMessage, Volunteer
 from app.models.core import utcnow
 from app.models.future_contact import ContactSubmission
 from app.services.contact_mail import queue_contact_mail
+from app.services.contact_schedule import configure, process_contact_schedule
 from app.services.future_contacts import (
     CONSENT_TEXT,
     contact_ids_losing_source,
     contact_policy,
     contact_url,
+    grant_from_registration,
     reassign_contact_sources,
     withdraw_address,
 )
@@ -21,12 +23,18 @@ from app.services.mail_delivery import (
     MailDeliveryError,
     _reserve_delivery,
     send_outbox_message,
+    set_outbox_transport,
 )
 from app.services.registrations import (
     issue_email_verification_token,
     verify_email_token,
 )
 from tests.test_mail_delivery import build_mail_database
+from tests.test_outbox_transports import graph
+from tests.test_permission_routes import _role_header, permission_app
+
+# Reuse the local Graph transport and EasyAuth test harness.
+__all__ = ["graph", "permission_app"]
 
 
 def volunteer(db, email, slug, opt=True):
@@ -85,6 +93,102 @@ def test_registration_verification_dedup_later_withdrawal_and_alternative_source
         verify_email_token(db, stale_token)
         assert db.scalar(select(FutureContact)) is None
         assert not first.future_contact_consent and not second.future_contact_consent
+
+
+def test_manager_preview_auth_rate_and_replay(permission_app, graph):
+    client, sessions = permission_app
+    mgr, admin = _role_header("Volunteer.Manager"), _role_header("Volunteer.Admin")
+    path = "/admin/wiederkontakt"
+    rate_path = "/admin/datenschutz/wiederkontakt/versandlimit"
+    requests, responses = graph
+    with sessions() as db:
+        c1, c2 = contact(db, "a@example.org"), contact(db, "b@example.org")
+        ids = [str(c1.id), str(c2.id)]
+        set_outbox_transport(db, "graph")
+        db.commit()
+    assert (
+        client.post(rate_path, headers=mgr, data={"count": 1, "minutes": 5}).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            rate_path, headers=admin, data={"count": 1, "minutes": 5}
+        ).status_code
+        == 200
+    )
+    assert (
+        client.get(path, headers=_role_header("Volunteer.CheckIn")).status_code == 403
+    )
+    data = {
+        "selected": ids,
+        "subject": "Neue Einsätze",
+        "body": "Info <script> nur Text",
+    }
+    p = client.post(path + "/vorschau", headers=mgr, data=data)
+    assert p.status_code == 200 and "2 Empfänger:innen" in p.text
+    assert "&lt;script&gt;" in p.text and not requests
+    responses.append(202)
+    cookie = client.cookies.get("session")
+    p = client.post(path + "/senden", headers=mgr, data=data)
+    assert p.status_code == 200 and len(requests) == 1
+    with sessions() as db:
+        rows = db.scalars(
+            select(OutboxMessage)
+            .where(OutboxMessage.kind == "future_opportunity")
+            .order_by(OutboxMessage.id)
+        ).all()
+        assert len(rows) == 2 and rows[0].sent_at and rows[1].sent_at is None
+        with pytest.raises(MailDeliveryError, match="Versandlimit"):
+            send_outbox_message(db, rows[1])
+        stamp = db.scalars(select(ContactSubmission)).one()
+        stamp.reserved_at = utcnow() - timedelta(minutes=5)
+        db.commit()
+        responses.append(202)
+        send_outbox_message(db, rows[1])
+    replay = client.post(
+        path + "/senden", headers={**mgr, "Cookie": f"session={cookie}"}, data=data
+    )
+    assert replay.status_code in {200, 409}
+    with sessions() as db:
+        assert db.scalar(select(func.count()).select_from(OutboxMessage)) == 2
+    assert len(requests) == 2
+
+
+def test_reminder_requires_explicit_post_and_survives_event_erasure(permission_app):
+    client, sessions = permission_app
+    with sessions() as db:
+        v = volunteer(db, "consent@example.invalid", "sample")
+        v.email_verified_at = utcnow()
+        grant_from_registration(db, v)
+        c = db.scalars(select(FutureContact)).one()
+        configure(db, "automatic", 30, 7, "")
+        c.consented_at = utcnow() - timedelta(days=25)
+        db.commit()
+        process_contact_schedule(db)
+        process_contact_schedule(db)
+        msg = db.scalars(select(OutboxMessage)).one()
+        assert msg.kind == "contact_renewal"
+        path = "/" + contact_url(db, c, "verlaengern").split("/", 3)[3]
+        withdraw = "/" + contact_url(db, c, "widerrufen").split("/", 3)[3]
+        assert path in msg.body and withdraw in msg.body
+        vid = v.id
+    peek = client.get(path)
+    assert peek.status_code == 200 and peek.headers["Cache-Control"] == "no-store"
+    with sessions() as db:
+        assert not db.scalars(select(FutureContact)).one().renewed
+    assert client.post(path).status_code == 200
+    assert client.post(path).status_code == 404
+    with sessions() as db:
+        c = db.scalars(select(FutureContact)).one()
+        assert c.renewed and c.source_volunteer_id is None and not c.reminded_at
+        db.delete(db.get(Volunteer, vid))
+        db.commit()
+        assert (
+            db.scalars(select(FutureContact)).one().email == "consent@example.invalid"
+        )
+    assert client.get(withdraw).status_code == 200
+    assert client.post(withdraw).status_code == 200
+    assert client.get(withdraw).status_code == 404
 
 
 @pytest.fixture
@@ -212,6 +316,93 @@ def test_optout_during_smtp_setup_blocks_actual_handoff(tmp_path, monkeypatch):
         assert replacement.subject == "New" and replacement.attempted_at is None
 
 
+def test_policy_preview_confirmation_and_explicit_deletion_audit(permission_app):
+    from app.models import AuditLog
+
+    client, sessions = permission_app
+    mgr, admin = _role_header("Volunteer.Manager"), _role_header("Volunteer.Admin")
+    path = "/admin/datenschutz/wiederkontakt"
+    data = {"mode": "confirm", "duration": 10, "lead": 2, "email": "board@example.org"}
+    with sessions() as db:
+        expired = contact(db, "expired@example.org")
+        expired.consented_at = utcnow() - timedelta(days=11)
+        blocked = contact(db, "uncertain@example.org")
+        blocked.consented_at = utcnow() - timedelta(days=12)
+        db.add(
+            OutboxMessage(
+                kind="future_opportunity",
+                subject="Local",
+                body="Fixture",
+                future_contact_id=blocked.id,
+                delivery_mode="automatic",
+                attempted_at=utcnow(),
+            )
+        )
+        db.commit()
+    assert (
+        client.post(path + "/regel/vorschau", headers=mgr, data=data).status_code == 403
+    )
+    preview = client.post(path + "/regel/vorschau", headers=admin, data=data)
+    assert preview.status_code == 200 and "expired@example.org" in preview.text
+    with sessions() as db:
+        assert contact_policy(db).mode == "disabled"
+        assert not db.scalars(
+            select(OutboxMessage).where(OutboxMessage.kind == "privacy_approval")
+        ).first()
+    assert client.post(path + "/regel", headers=admin, data=data).status_code == 200
+    with sessions() as db:
+        process_contact_schedule(db)
+        process_contact_schedule(db)
+        notification = db.scalars(
+            select(OutboxMessage).where(OutboxMessage.kind == "privacy_approval")
+        ).one()
+        assert notification.recipient_email == "board@example.org"
+        assert (
+            path in notification.body and "expired@example.org" not in notification.body
+        )
+    page = client.get(path, headers=mgr)
+    assert page.status_code == 200 and "uncertain@example.org" in page.text
+    import re
+
+    signature = re.search(r'name="expected" value="([a-f0-9]+)"', page.text)[1]
+    stale = client.post(path + "/loeschen", headers=mgr, data={"expected": "0" * 64})
+    assert stale.status_code == 409
+    assert (
+        client.post(
+            path + "/loeschen", headers=mgr, data={"expected": signature}
+        ).status_code
+        == 200
+    )
+    with sessions() as db:
+        assert db.scalars(select(FutureContact)).one().email == "uncertain@example.org"
+        log = db.scalars(
+            select(AuditLog).where(AuditLog.action == "privacy.deleted")
+        ).one()
+        assert log.actor_user_id == "manager"
+        assert "expired@example.org" not in log.metadata_json
+        assert '"future_contacts": 1' in log.metadata_json
+
+
+def test_repeated_auto_expiry_avoids_existing_outbox_and_personal_audit(tmp_path):
+    from app.models import AuditLog
+    from tests.test_mail_delivery import add_message
+
+    with build_mail_database(tmp_path)() as db:
+        unrelated = add_message(db)
+        c = contact(db, "expire@example.org")
+        c.consented_at = utcnow() - timedelta(days=12)
+        configure(db, "automatic", 10, 2, "")
+        process_contact_schedule(db)
+        process_contact_schedule(db)
+        assert not db.scalar(select(FutureContact))
+        assert not unrelated.sent_at and not unrelated.attempted_at
+        rows = db.scalars(
+            select(AuditLog).where(AuditLog.action == "privacy.deleted")
+        ).all()
+        assert len(rows) == 1 and rows[0].actor_user_id == "automatic"
+        assert "expire@example.org" not in rows[0].metadata_json
+
+
 def test_editor_button_and_logo_render_for_separate_contact(tmp_path):
     from app.services.mail_templates import get_mail_template
 
@@ -277,6 +468,30 @@ def test_slow_setup_rechecks_quota_immediately_before_submission(tmp_path, monke
         with pytest.raises(MailDeliveryError, match="Versandlimit"):
             send_outbox_message(db, msg)
         assert not msg.attempted_at and not msg.sent_at
+
+
+def test_reminders_across_pages_and_setting_changes(tmp_path, graph):
+    sessions = build_mail_database(tmp_path)
+    requests, responses = graph
+    with sessions() as db:
+        policy = contact_policy(db)
+        set_outbox_transport(db, "graph")
+        configure(db, "automatic", 10, 2, "")
+        for i in range(31):
+            c = contact(db, f"reminder-{i}@example.org")
+            c.consented_at = utcnow() - timedelta(days=9)
+        db.commit()
+        responses.extend([202] * 31)
+        process_contact_schedule(db)
+        assert len(requests) == 31
+        c = db.scalar(select(FutureContact).order_by(FutureContact.id))
+        link = contact_url(db, c, "verlaengern")
+        configure(db, "confirm", 10, 3, "review@example.org")
+        process_contact_schedule(db)
+        assert policy.mode == "confirm"
+        assert contact_url(db, c, "verlaengern") == link
+        assert len(requests) == 31
+        assert db.scalar(select(func.count()).select_from(OutboxMessage)) == 31
 
 
 def test_new_opt_in_has_its_own_text_and_clock(tmp_path):

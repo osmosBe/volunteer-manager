@@ -731,3 +731,10 @@ Anwendungskonfiguration `python -m app.services.retention_schedule` ausführen.
 Fehler über Jobstatus und Anwendungslogs überwachen. Beim Wiederherstellen
 einer Sicherung den Regellauf und Versand pausieren, bis die zuständige Stelle
 zwischenzeitliche Löschungen geprüft hat.
+### Freiwillige für weitere Einsätze kontaktieren
+
+Unter **Mail → Weitere Einsätze ankündigen** wählen Volunteer-Manager:innen bestätigte Kontakte mit aktiver Einwilligung aus. Die Vorschau zeigt die Adressen und die Nachricht vor der Freigabe. Unter **System → Wiederkontakt & Versandlimit** setzt die Administration zuvor Nachrichtenanzahl und Zeitfenster für Aussendungen. Das Limit gilt installationsweit für SMTP und Graph, auch bei manuellem Einzelversand aus der Outbox. Bei erreichtem Limit bleiben weitere Nachrichten eingereiht.
+
+Im Löschmenü können Organisationen die Dauer ab der letzten aktiven Zustimmung, den Vorlauf der **Erinnerungsmail zur Kontaktverlängerung** sowie die Löschung automatisch oder nach Freigabe konfigurieren. Die Vorschau zeigt beide Termine. Der regelmäßige Betriebslauf für Löschregeln verarbeitet Erinnerungsmails sowie ausdrücklich eingereihte Aussendungen. Neue Installationen und Migrationen übernehmen keine historischen Kontakte. Die Kontaktregel ist anfangs deaktiviert.
+
+Ein Widerruf über den persönlichen Link wirkt organisationsweit für künftige Aussendungen. Nach aktiver Verlängerung bleiben E-Mail-Adresse, freiwillige Anrede bzw. Pronomen und der Einwilligungsnachweis unabhängig von Eventdaten erhalten. Eine Linkvorschau erteilt keine Zustimmung.

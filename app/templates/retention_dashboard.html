@@ -1,6 +1,8 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>Datenschutz</h1>
+<p><a href="/admin/datenschutz/wiederkontakt">Fristen und Erinnerungsmail für den Wiederkontakt</a>
+{% if is_admin %} · <a href="/admin/datenschutz/auskunft">Personenbezogene Auskunft erstellen</a>{% endif %}</p>
 <h2 class="h4">Löschregeln</h2>
 <p>Die Eventfrist beginnt mit der Archivierung, die Outboxfrist mit der erfolgreichen Übergabe an den Versanddienst und die Auditfrist mit dem Protokolleintrag. Bereits archivierte Veranstaltungen ohne belegten Archivierungszeitpunkt können einzeln geprüft werden.</p>
 {% for kind, title in rules.items() %}

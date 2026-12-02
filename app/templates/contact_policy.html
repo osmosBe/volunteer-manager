@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Wiederkontakt</h1>
+{% if can_configure %}
+<form class="card card-body mb-3" method="post" action="/admin/datenschutz/wiederkontakt/versandlimit">
+  <h2 class="h5">Versandlimit für weitere Einsätze</h2>
+  <label>Höchstens so viele Nachrichten<input class="form-control" type="number" name="count" min="1" max="1000000" required value="{{ policy.rate_count or '' }}"></label>
+  <label>Je Zeitraum in Minuten<input class="form-control" type="number" name="minutes" min="1" max="10080" required value="{{ policy.rate_minutes or '' }}"></label>
+  <button class="btn btn-primary mt-2 align-self-start">Versandlimit speichern</button>
+</form>
+<form class="card card-body mb-3" method="post" action="/admin/datenschutz/wiederkontakt/regel/vorschau">
+  <h2 class="h5">Erinnerungsmail und Löschung</h2>
+  <label>Ausführung<select class="form-select" name="mode">{% for value,label in [('disabled','Deaktiviert'),('confirm','Nach Bestätigung'),('automatic','Automatisch')] %}<option value="{{ value }}" {% if value==policy.mode %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+  <label>Tage ab der letzten aktiven Zustimmung<input class="form-control" name="duration" type="number" min="2" max="36500" value="{{ policy.duration_days or '' }}"></label>
+  <label>Erinnerungsmail so viele Tage vor Ablauf senden<input class="form-control" name="lead" type="number" min="1" max="36499" value="{{ policy.reminder_days or '' }}"></label>
+  <label>Adresse für Löschfreigaben<input class="form-control" name="email" type="email" value="{{ policy.approval_email or '' }}"></label>
+  <button class="btn btn-primary mt-2 align-self-start">Auswirkungen prüfen</button>
+</form>
+{% endif %}
+<h2 class="h5">Termine nach der gespeicherten Regel</h2>
+{% include "_contact_dates.html" %}
+{% if blocked %}<p role="status">Die Löschung folgender Kontakte wartet auf die Klärung einer laufenden oder ungewissen Zustellung:</p><ul>{% for c in blocked %}<li>{{ c.email }}</li>{% endfor %}</ul>{% endif %}
+{% if policy.mode=='confirm' and due %}
+<h2 class="h5">Jetzt zur Löschung fällige Kontakte</h2>
+<ul>{% for c in due %}<li>{{ c.email }}</li>{% endfor %}</ul>
+<form method="post" action="/admin/datenschutz/wiederkontakt/loeschen"><input type="hidden" name="expected" value="{{ scope }}"><button class="btn btn-danger">{{ due|length }} fällige Kontakte endgültig löschen</button></form>
+{% endif %}
+{% endblock %}
