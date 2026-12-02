@@ -5,13 +5,20 @@ set -euo pipefail
 app=(--name "${CONTAINER_APP_NAME:?}" --resource-group "${RESOURCE_GROUP:?}")
 ingress=$(az containerapp show "${app[@]}" --only-show-errors --output json \
   --query 'properties.configuration.ingress.{port:targetPort,insecure:allowInsecure,transport:transport,extra:additionalPortMappings}')
-if ! jq -e '(.port == 8000) and (.insecure != true)
-    and (.transport == "auto" or .transport == "http" or .transport == "http2")
-    and (all(.extra[]?; .external != true))' <<< "$ingress" >/dev/null; then
-  echo 'DEV ingress check failed. Review HTTPS, HTTP transport, target port and additional external ports.' >&2
+# Azure defaults an omitted HTTP transport to auto. Some CLI/API versions
+# return the enum in title case. Expose only the four individual verdicts.
+checks=$(jq -ce '{
+    target_port: (.port == 8000),
+    https_only: (.insecure == false or .insecure == null),
+    http_transport: ((.transport // "auto" | ascii_downcase) as $t
+                     | (["auto", "http", "http2"] | index($t)) != null),
+    no_extra_external_ports: (all(.extra[]?; .external != true))
+  }' <<< "$ingress")
+jq -r 'to_entries[] | "DEV ingress \(.key): \(.value)"' <<< "$checks"
+if ! jq -e 'all(.[]; . == true)' <<< "$checks" >/dev/null; then
+  echo 'DEV ingress check failed. Review the failed setting before accepting this installation.' >&2
   exit 1
 fi
-echo 'DEV ingress uses HTTPS and the application HTTP port. No additional external port was found.'
 
 mode=$(az containerapp show "${app[@]}" --only-show-errors --output tsv \
   --query "properties.template.containers[0].env[?name=='AUTH_MODE'].value | [0]")
