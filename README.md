@@ -704,3 +704,30 @@ Architecture rationale is recorded in [DECISIONS.md](DECISIONS.md). [DEMO.md](DE
 ## License
 
 This project is licensed under the [MIT License](LICENSE).
+
+### Datenschutzdashboard und Löschlauf
+
+Unter **Datenschutz** prüft das Team Löschungen vor der Bestätigung. Einzelne
+Anmeldungen lassen sich über die Personendetailseite, archivierte Veranstaltungen
+über die Veranstaltungsseite und einzelne Mails über die Outbox auswählen. Die
+vollständige Personenlöschung zeigt die zur eingegebenen Adresse gehörenden
+Anmeldungen. Bei historischen Dubletten oder geteilten Adressen zuerst die
+betroffenen Veranstaltungen und die Identität klären.
+
+Die Administration prüft und speichert Frist, Ausführungsmodus und
+Bestätigungsadresse je Regel. Jede Installation startet mit deaktivierten Regeln.
+Bei Bestätigung per Mail führt der Link zur Vorschau, die Ausführung erfordert
+eine angemeldete berechtigte Person. Archivierungen vor Einführung des
+Archivierungszeitpunkts bleiben einzeln prüfbar. Die Löschfrist für erfolgreich
+versendete Mails beginnt bei der Übergabe an SMTP oder Graph. Unklare
+Übergaben erfordern die Klärung beim Versanddienst.
+
+Die laufende Anwendung prüft die aktivierten Regeln stündlich, erstmals zur
+nächsten vollen Stunde. Der Start der Anwendung führt keinen Regellauf aus.
+Ein Lauf prüft je Regel bis zu 50 fällige Einträge sowie ihre abhängigen Daten.
+Für einen separaten Azure Container Apps Job oder Self-Hosting-Zeitplan den
+Webprozess mit `RETENTION_SCHEDULER_ENABLED=false` betreiben und im Job mit der
+Anwendungskonfiguration `python -m app.services.retention_schedule` ausführen.
+Fehler über Jobstatus und Anwendungslogs überwachen. Beim Wiederherstellen
+einer Sicherung den Regellauf und Versand pausieren, bis die zuständige Stelle
+zwischenzeitliche Löschungen geprüft hat.

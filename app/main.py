@@ -1,3 +1,4 @@
+import asyncio
 import csv
 import logging
 from contextlib import asynccontextmanager
@@ -26,6 +27,7 @@ from app.api.admin_mail import router as admin_mail_router
 from app.api.admin_permissions import router as admin_permissions_router
 from app.api.admin_privacy_export import router as admin_privacy_export_router
 from app.api.public import router as public_router
+from app.api.retention import router as retention_router
 from app.auth.csrf import require_same_origin
 from app.auth.navigation import remember_navigation_permissions
 from app.auth.oidc import begin_login, clear_login, complete_login, oidc_diagnostics
@@ -108,6 +110,7 @@ from app.services.mail_templates import (
     unknown_placeholders,
 )
 from app.services.qr_codes import qr_svg
+from app.services.retention_schedule import hourly_loop
 from app.services.volunteers import deterministic_email_hash, event_email_in_use
 from app.template_engine import templates
 
@@ -128,7 +131,16 @@ async def lifespan(application: FastAPI):
             "AUTH_MODE=disabled is enabled; never expose this mode "
             "to an untrusted network."
         )
-    yield
+    if not get_settings().retention_scheduler_enabled:
+        yield
+        return
+    stop = asyncio.Event()
+    worker = asyncio.create_task(hourly_loop(stop))
+    try:
+        yield
+    finally:
+        stop.set()
+        await worker
 
 
 app = FastAPI(
@@ -180,6 +192,7 @@ async def apply_response_defaults(request: Request, call_next):
 
 
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
+app.include_router(retention_router)
 app.include_router(public_router)
 app.include_router(admin_branding_router)
 app.include_router(admin_guardians_router)

@@ -17,6 +17,7 @@ services:
     environment:
       APP_NAME: "Volunteer Manager"
       APP_BASE_URL: "${APP_BASE_URL:-http://localhost:8000}"
+      RETENTION_SCHEDULER_ENABLED: "${RETENTION_SCHEDULER_ENABLED:-true}"
       MAIL_LINK_ALLOWED_HOSTS: "${MAIL_LINK_ALLOWED_HOSTS:-}"
       MAIL_FROM_NAME: "Volunteer Manager"
       APP_VERSION: "0.1.0"

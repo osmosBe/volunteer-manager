@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>{% if proposed_policy %}Auswirkungen der Regeländerung{% else %}Löschumfang prüfen{% endif %}</h1>
+{% if scope.kind == 'rule' %}<p>{{ rules[scope.target] }} · {{ scope.policy[0] }} Tage · {{ modes[scope.policy[1]] }}{% if scope.policy[2] %} · {{ scope.policy[2] }}{% endif %}. Pro Lauf werden bis zu {{ batch_size }} fällige Einträge mit ihren zugehörigen Daten berücksichtigt.</p>{% endif %}
+{% if scope.kind == 'person' %}<p>Veranstaltungsübergreifende Auswahl zur Adresse <strong>{{ scope.target }}</strong>. Bei geteilten oder früheren Adressen die Identität und die Zuordnung aller angezeigten Anmeldungen vor der Bestätigung klären.</p>{% endif %}
+<ul>{% for line in scope.details %}<li>{{ line }}</li>{% endfor %}</ul>
+{% if scope.counts %}
+<table class="table"><thead><tr><th>Datenart</th><th>Anzahl</th></tr></thead><tbody>
+{% for key,count in scope.counts.items() %}<tr><td>{{ labels.get(key,key) }}</td><td>{{ count }}</td></tr>{% endfor %}</tbody></table>
+{% else %}<p>Keine passenden Einträge gefunden.</p>{% endif %}
+{% for blocker in scope.blockers %}<p class="alert alert-warning">{{ blocker }}</p>{% endfor %}
+{% if proposed_policy %}
+<form method="post" action="{{ base }}/regeln/{{ scope.target }}">
+<input type="hidden" name="days" value="{{ proposed_policy.days }}"><input type="hidden" name="mode" value="{{ proposed_policy.mode }}"><input type="hidden" name="recipient" value="{{ proposed_policy.recipient or '' }}"><input type="hidden" name="digest" value="{{ scope.digest }}">
+<p>Speichern übernimmt die Regel. Der geplante Regellauf führt fällige automatische Löschungen aus.</p>
+<button class="btn btn-primary">Regel speichern</button></form>
+{% elif scope.counts and not scope.blockers and (scope.kind != 'rule' or scope.policy[1] != 'off') %}
+<form method="post" action="{{ base }}/bestaetigen">
+<input type="hidden" name="kind" value="{{ scope.kind }}"><input type="hidden" name="target" value="{{ scope.target }}"><input type="hidden" name="digest" value="{{ scope.digest }}">
+{% if scope.review_delivery %}<label class="d-block"><input required type="checkbox" name="delivery_reviewed" value="true"> Ich habe das Zustellergebnis beim Versanddienst geprüft. Diese Mail darf aus der Outbox entfernt werden.</label>{% endif %}
+{% if scope.review_files %}<label class="d-block"><input required type="checkbox" name="external_files_removed" value="true"> Ich habe die zugehörigen extern gespeicherten Dateien gelöscht. Die angezeigten Dateiverweise können entfernt werden.</label>{% endif %}
+<label><input required type="checkbox" name="confirmed" value="true"> Ich habe die Zuordnung geprüft und bestätige die endgültige Löschung im angezeigten Umfang.</label>
+<button class="btn btn-danger d-block mt-2">Endgültig löschen</button></form>
+{% endif %}
+<p class="mt-3"><a href="{{ base }}">Zum Datenschutzdashboard</a></p>
+{% endblock %}

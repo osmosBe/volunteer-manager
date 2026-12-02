@@ -1,0 +1,2 @@
+{% extends "base.html" %}
+{% block content %}<h1>Löschung abgeschlossen</h1><ul>{% for key,count in counts.items() %}<li>{{ labels.get(key,key) }}: {{ count }}</li>{% endfor %}</ul><a href="{{ base }}">Zum Datenschutzdashboard</a>{% endblock %}

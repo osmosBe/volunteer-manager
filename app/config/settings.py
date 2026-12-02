@@ -51,6 +51,7 @@ class Settings(BaseSettings):
     app_version: str = "0.1.0"
     environment: str = "development"
     database_url: str = Field(default="sqlite:///./volunteer.db")
+    retention_scheduler_enabled: bool = True
     seed_demo_data: bool = False
     demo_mode: bool = False
 
