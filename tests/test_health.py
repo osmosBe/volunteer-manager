@@ -2,6 +2,8 @@ import base64
 import json
 
 import pytest
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
 
@@ -211,7 +213,9 @@ def test_debug_db_returns_safe_schema_diagnostics(monkeypatch, tmp_path) -> None
         "database_reachable": True,
         "schema_initialized": False,
         "current_revision": None,
-        "expected_revision": "20261201_0020",
+        "expected_revision": ScriptDirectory.from_config(
+            Config("alembic.ini")
+        ).get_current_head(),
         "migration_pending": True,
         "tables": {"events": False, "volunteers": False, "shifts": False},
         "diagnostic_error": None,

@@ -143,6 +143,8 @@ def _send_smtp(
         email["To"] = recipient
         email["Subject"] = message.subject
         email.set_content(message.body)
+        if message.html_body is not None:
+            email.add_alternative(message.html_body, subtype="html")
     except ValueError as exc:
         _record_invalid_message(db, message.id, "smtp", "invalid_message")
         raise MailDeliveryError("Ungültige E-Mail-Daten.") from exc
@@ -202,6 +204,7 @@ def _send_graph(
             to=[MailRecipient(email=recipient)],
             subject=message.subject,
             text_body=message.body,
+            html_body=message.html_body,
         )
     except MailConfigurationError as exc:
         raise MailDeliveryError("Ungültige Graph-Konfiguration.") from exc

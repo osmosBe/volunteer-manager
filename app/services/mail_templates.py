@@ -1,20 +1,23 @@
-"""Admin-configurable plain-text mail templates and delivery rules."""
+"""Admin-configurable mail templates and delivery rules."""
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import MailTemplate, OutboxMessage, Volunteer
+from app.services.mail_layout import (
+    PLACEHOLDER_PATTERN,
+    render_mail_body,
+    render_template,
+)
 
 AUTOMATIC = "automatic"
 MANUAL = "manual"
 DISABLED = "disabled"
 DELIVERY_MODES = {AUTOMATIC, MANUAL, DISABLED}
-PLACEHOLDER_PATTERN = re.compile(r"\{([a-z_]+)\}")
 ALLOWED_PLACEHOLDERS = {
     "first_name",
     "last_name",
@@ -165,12 +168,6 @@ def get_mail_template(db: Session, key: str) -> MailTemplate | None:
     return db.scalar(select(MailTemplate).where(MailTemplate.key == key))
 
 
-def render_template(value: str, context: dict[str, str]) -> str:
-    return PLACEHOLDER_PATTERN.sub(
-        lambda match: context.get(match.group(1), match.group(0)), value
-    )
-
-
 def unknown_placeholders(value: str) -> set[str]:
     return set(PLACEHOLDER_PATTERN.findall(value)) - ALLOWED_PLACEHOLDERS
 
@@ -191,11 +188,13 @@ def queue_templated_mail(
         "contact_email": volunteer.event.contact_email or "nicht hinterlegt",
         **(context or {}),
     }
+    body, html_body = render_mail_body(db, template.body_template, values)
     message = OutboxMessage(
         volunteer_id=volunteer.id,
         kind=key,
         subject=render_template(template.subject_template, values).replace("\n", " "),
-        body=render_template(template.body_template, values),
+        body=body,
+        html_body=html_body,
         recipient_email=volunteer.email,
         delivery_mode=template.delivery_mode,
     )
