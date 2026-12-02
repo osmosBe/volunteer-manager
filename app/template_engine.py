@@ -7,6 +7,7 @@ from fastapi.templating import Jinja2Templates
 
 from app.auth.navigation import navigation_context
 from app.database.session import get_session_factory
+from app.services.future_contacts import CONSENT_TEXT
 from app.services.legal_settings import LegalSettingsRepository
 
 
@@ -34,3 +35,4 @@ templates = Jinja2Templates(
     directory="app/templates",
     context_processors=[navigation_context, legal_links_context],
 )
+templates.env.globals["future_contact_consent_text"] = CONSENT_TEXT

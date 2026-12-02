@@ -314,6 +314,10 @@ class Volunteer(TimestampMixin, Base):
     future_contact_consent: Mapped[bool] = mapped_column(
         Boolean, default=False, nullable=False
     )
+    future_contact_consented_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+    future_contact_text: Mapped[str | None] = mapped_column(Text)
     consented_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     privacy_version: Mapped[str | None] = mapped_column(String(80))
     edit_token_hash: Mapped[str | None] = mapped_column(String(128), unique=True)
@@ -562,6 +566,13 @@ class OutboxMessage(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     volunteer_id: Mapped[int | None] = mapped_column(
         ForeignKey("volunteers.id", ondelete="CASCADE"), index=True
+    )
+    future_contact_id: Mapped[int | None] = mapped_column(
+        ForeignKey("future_contacts.id", ondelete="CASCADE"), index=True
+    )
+    contact_mail_key: Mapped[str | None] = mapped_column(String(64))
+    contact_reminder_expiry: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
     )
     kind: Mapped[str] = mapped_column(String(60), nullable=False)
     subject: Mapped[str] = mapped_column(String(255), nullable=False)

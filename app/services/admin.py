@@ -221,6 +221,14 @@ def reject_volunteer(
 
 def anonymize_volunteer(db: Session, volunteer: Volunteer) -> Volunteer:
     """Irreversibly remove personal data while preserving deployment statistics."""
+    from app.models import FutureContact
+    from app.services.future_contacts import (
+        contact_ids_losing_source,
+        contact_policy,
+        reassign_contact_sources,
+    )
+
+    contact_policy(db, lock=True)
     lock_for_update(db, volunteer)
     volunteer.guardian_info = None
     volunteer.guardian_document = None
@@ -243,6 +251,12 @@ def anonymize_volunteer(db: Session, volunteer: Volunteer) -> Volunteer:
     if volunteer.anonymized_at is not None:
         db.commit()
         return volunteer
+    for contact_id in contact_ids_losing_source(db, [volunteer.id]):
+        db.delete(db.get(FutureContact, contact_id))
+    reassign_contact_sources(db, [volunteer.id])
+    volunteer.future_contact_consent = False
+    volunteer.future_contact_text = None
+    volunteer.future_contact_consented_at = None
     marker = f"anonym-{volunteer.id}@example.invalid"
     volunteer.first_name = "Anonymisiert"
     volunteer.last_name = f"#{volunteer.id}"

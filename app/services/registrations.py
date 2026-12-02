@@ -32,6 +32,12 @@ from app.models import (
 )
 from app.models.core import utcnow
 from app.services.email_addresses import EmailAddressError, validate_email_address
+from app.services.future_contacts import (
+    CONSENT_TEXT,
+    contact_policy,
+    grant_from_registration,
+    withdraw_address,
+)
 from app.services.mail_links import mail_link_base_url
 from app.services.mail_templates import queue_templated_mail
 from app.services.shift_capacity import ACTIVE_ASSIGNMENT_STATUSES, available_places
@@ -120,7 +126,7 @@ def verify_email_token(
 ) -> Volunteer | None:
     if not token:
         return None
-    reserve_sqlite_writer(db)
+    contact_policy(db, lock=True)
     volunteer = db.scalar(
         select(Volunteer)
         .where(Volunteer.email_verification_token_hash == hash_edit_token(token))
@@ -143,6 +149,7 @@ def verify_email_token(
     guardian_message = None
     if volunteer.age_group != AgeGroup.adult and not volunteer.guardian_approved_at:
         guardian_message = queue_templated_mail(db, volunteer, "guardian_consent")
+    grant_from_registration(db, volunteer)
     db.commit()
     if guardian_message is not None and on_new_message is not None:
         on_new_message(guardian_message)
@@ -322,6 +329,8 @@ def create_registration(
         email_hash=deterministic_email_hash(email),
         contact_consent=True,
         future_contact_consent=data.future_contact_consent,
+        future_contact_consented_at=utcnow() if data.future_contact_consent else None,
+        future_contact_text=CONSENT_TEXT if data.future_contact_consent else None,
         consented_at=utcnow(),
         privacy_version=data.privacy_version,
         edit_token_hash=hash_edit_token(edit_token),
@@ -409,6 +418,7 @@ def update_registration(
             raise RegistrationError(message, field_name)
     _validate_contact_field_lengths(data)
 
+    contact_policy(db, lock=True)
     lock_for_update(db, volunteer)
     event = db.get(Event, volunteer.event_id)
     if event is None:
@@ -489,6 +499,13 @@ def update_registration(
         volunteer.guardian_approved_at = None
     if volunteer.birth_date != data.birth_date:
         volunteer.birth_date_verified = False
+    previous_consent = volunteer.future_contact_consent
+    if (
+        volunteer.email_verified_at
+        and previous_consent
+        and (email != previous_email or not data.future_contact_consent)
+    ):
+        withdraw_address(db, previous_email)
     volunteer.first_name = data.first_name.strip()
     volunteer.last_name = data.last_name.strip()
     volunteer.email = email
@@ -509,6 +526,16 @@ def update_registration(
     volunteer.age_group = age_group
     volunteer.contact_consent = True
     volunteer.future_contact_consent = data.future_contact_consent
+    if data.future_contact_consent and (
+        not previous_consent or email != previous_email
+    ):
+        volunteer.future_contact_consented_at = utcnow()
+        volunteer.future_contact_text = CONSENT_TEXT
+    if not data.future_contact_consent:
+        volunteer.future_contact_consented_at = None
+        volunteer.future_contact_text = None
+    if data.future_contact_consent and not previous_consent and email == previous_email:
+        grant_from_registration(db, volunteer)
     queue_templated_mail(db, volunteer, "registration_updated")
     if email != previous_email:
         volunteer.edit_recovery_hash = None
