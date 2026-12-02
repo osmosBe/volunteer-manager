@@ -215,14 +215,13 @@ def test_legacy_recovery_is_explicit_and_never_uses_an_old_reopened_state(case):
         == 409
     )
     old_version, unknown_version = version(opath), version(upath)
-    assert (
-        client.post(
-            opath + "/fristbeginn",
-            data={"source": "audit", "evidence_id": evidence, "version": old_version},
-            follow_redirects=False,
-        ).status_code
-        == 303
+    saved = client.post(
+        opath + "/fristbeginn",
+        data={"source": "audit", "evidence_id": evidence, "version": old_version},
+        follow_redirects=False,
     )
+    assert saved.status_code == 303
+    assert saved.headers["location"] == ARCHIVE
     assert (
         client.post(
             upath + "/fristbeginn",

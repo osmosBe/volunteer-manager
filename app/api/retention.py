@@ -270,4 +270,4 @@ def set_archive_start(
             changes={"source": source, "start": start.isoformat()},
         )
         db.commit()
-    return RedirectResponse(f"{BASE}/archiv/{ident}", status_code=303)
+    return RedirectResponse(f"{BASE}/archiv", status_code=303)
