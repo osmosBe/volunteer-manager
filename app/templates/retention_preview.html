@@ -2,6 +2,7 @@
 {% block content %}
 <h1>{% if proposed_policy %}Auswirkungen der Regeländerung{% else %}Löschumfang prüfen{% endif %}</h1>
 {% if scope.kind == 'rule' %}<p>{{ rules[scope.target] }} · {{ scope.policy[0] }} Tage · {{ modes[scope.policy[1]] }}{% if scope.policy[2] %} · {{ scope.policy[2] }}{% endif %}. Pro Lauf werden bis zu {{ batch_size }} fällige Einträge mit ihren zugehörigen Daten berücksichtigt.</p>{% endif %}
+{% if scope.kind == 'rule' and scope.target == 'events' %}<p><a href="{{ base }}/archiv">Alle archivierten Veranstaltungen mit Fristbeginn und Löschtermin anzeigen</a></p>{% endif %}
 {% if scope.kind == 'person' %}<p>Veranstaltungsübergreifende Auswahl zur Adresse <strong>{{ scope.target }}</strong>. Bei geteilten oder früheren Adressen die Identität und die Zuordnung aller angezeigten Anmeldungen vor der Bestätigung klären.</p>{% endif %}
 <ul>{% for line in scope.details %}<li>{{ line }}</li>{% endfor %}</ul>
 {% if scope.counts %}
