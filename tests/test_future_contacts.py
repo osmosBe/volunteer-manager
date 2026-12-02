@@ -521,3 +521,187 @@ def test_new_opt_in_has_its_own_text_and_clock(tmp_path):
         assert v.future_contact_consented_at is None and v.future_contact_text is None
         assert v.consented_at == original
         assert not db.scalar(select(FutureContact))
+
+
+def test_large_audience_preview_and_send_keep_exact_selected_contacts(permission_app):
+    import re
+
+    client, sessions = permission_app
+    mgr = _role_header("Volunteer.Manager")
+    path = "/admin/wiederkontakt"
+    data = {"subject": "Test", "body": "Fiktive Aussendung"}
+    with sessions.begin() as db:
+        policy = contact_policy(db)
+        policy.rate_count, policy.rate_minutes = 2, 60
+        rows = [
+            FutureContact(
+                email=f"bulk-{n}@example.invalid",
+                consent_text=CONSENT_TEXT,
+                consented_at=utcnow(),
+                renewed=True,
+            )
+            for n in range(1004)
+        ]
+        db.add_all(rows)
+        db.flush()
+        ids = [row.id for row in rows]
+    assert client.post(path + "/vorschau", headers=mgr, data=data).status_code == 422
+    selected_ids = ",".join(str(i) for i in ids)
+
+    def preview(value):
+        # One form field even when the recipient count is above Starlette's
+        # default multipart field limit. Blank and mixed selections fail closed.
+        return client.post(
+            path + "/vorschau",
+            headers=mgr,
+            files={
+                **{name: (None, text) for name, text in data.items()},
+                "selected_ids": (None, value),
+            },
+        )
+
+    for name in ("selected_ids", "selected"):
+        for invalid in ("0", str(2**63)):
+            rejected = client.post(
+                path + "/vorschau", headers=mgr, data={**data, name: invalid}
+            )
+            assert rejected.status_code == 422
+    assert preview("1,invalid").status_code == 422
+    assert (
+        client.post(
+            path + "/vorschau",
+            headers=mgr,
+            data={**data, "selected_ids": selected_ids, "selected": ids[0]},
+        ).status_code
+        == 422
+    )
+    page = preview(selected_ids)
+    assert page.status_code == 200 and "1004 Empfänger:innen" in page.text
+
+    def rendered_ids(html):
+        return re.search(r'name="selected_ids" value="([0-9,]+)"', html)[1]
+
+    reviewed = rendered_ids(page.text)
+    assert reviewed == selected_ids and 'name="selected"' not in page.text
+    with sessions.begin() as db:
+        db.delete(db.get(FutureContact, ids[-1]))
+    assert (
+        client.post(
+            path + "/senden", headers=mgr, data={**data, "selected_ids": reviewed}
+        ).status_code
+        == 409
+    )
+    with sessions() as db:
+        assert not db.scalar(select(OutboxMessage))
+    # A new opt-in after preview is outside the operator's reviewed snapshot.
+    page = preview(",".join(str(i) for i in ids[:-1]))
+    assert page.status_code == 200
+    with sessions.begin() as db:
+        late = contact(db, "late@example.invalid")
+        late_id = late.id
+    response = client.post(
+        path + "/senden",
+        headers=mgr,
+        data={**data, "selected_ids": rendered_ids(page.text)},
+    )
+    assert response.status_code == 200
+    with sessions() as db:
+        recipients = set(db.scalars(select(OutboxMessage.future_contact_id)))
+        assert recipients == set(ids[:-1]) and late_id not in recipients
+        assert not db.scalar(
+            select(OutboxMessage.id).where(OutboxMessage.attempted_at.is_not(None))
+        )
+
+
+def test_select_all_clear_and_individual_change_in_browser(permission_app, tmp_path):
+    import os
+    import subprocess
+
+    browser = os.environ.get("FORM_TEST_BROWSER")
+    if not browser:
+        pytest.skip("Set FORM_TEST_BROWSER to run the native selection test.")
+    client, sessions = permission_app
+    with sessions.begin() as db:
+        ids = [contact(db, f"choice-{i}@example.invalid").id for i in range(3)]
+    page = client.get("/admin/wiederkontakt", headers=_role_header("Volunteer.Manager"))
+    script = "/static/js/contact-selection.js"
+    assert script in page.text
+    js = client.get(script)
+    assert js.status_code == 200
+    html = page.text.replace(
+        f'<script defer src="{script}"></script>', f"<script>{js.text}</script>"
+    )
+    html = html.replace(
+        "</body>",
+        """<output id="tested"></output><script>
+    const group=document.querySelector('[data-contact-selection]');
+    const check=()=>new FormData(group.form).get('selected_ids');
+    const subject=group.form.elements.subject;
+    subject.value='Entwurf bleibt';
+    const initial=check();
+    group.querySelector('[data-select-all]').click();
+    const all=check();
+    group.querySelector('[name=selected]').click();
+    const some=check();
+    group.querySelector('[data-clear-all]').click();
+    document.querySelector('#tested').textContent =
+      [initial,all,some,check(),subject.value,group.querySelector('output').value].join(';');
+    </script></body>""",
+    )
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Event as Signal
+    from threading import Thread
+
+    observed = []
+    done = Signal()
+    document = html.replace(
+        "</body>",
+        "<script>fetch('/result', {method:'POST', "
+        "body:document.querySelector('#tested').textContent})</script></body>",
+    ).encode()
+
+    class Capture(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path != "/":
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(document)
+
+        def do_POST(self):
+            observed.append(
+                self.rfile.read(int(self.headers["Content-Length"])).decode()
+            )
+            self.send_response(204)
+            self.end_headers()
+            done.set()
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Capture) as server:
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            with subprocess.Popen(
+                [
+                    browser,
+                    "--headless",
+                    "--disable-gpu",
+                    "--no-sandbox",
+                    "--disable-background-networking",
+                    "--no-first-run",
+                    "--no-default-browser-check",
+                    f"--user-data-dir={tmp_path/'profile'}",
+                    f"http://127.0.0.1:{server.server_port}/",
+                ]
+            ) as process:
+                try:
+                    assert done.wait(90), "Browser sent no selection result"
+                finally:
+                    process.terminate()
+        finally:
+            server.shutdown()
+            thread.join()
+    full = ",".join(str(i) for i in ids)
+    remaining = ",".join(str(i) for i in ids[1:])
+    assert observed == [f";{full};{remaining};;Entwurf bleibt;0 von 3 ausgewählt"]

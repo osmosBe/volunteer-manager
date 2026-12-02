@@ -71,12 +71,28 @@ def campaign_page(request: Request, db: Session = database, admin_user=manager):
     )
 
 
+def recipient_ids(selected, selected_ids):
+    # Older forms and browsers without JavaScript submit repeated checkboxes.
+    # The compact form uses a single field for any number of recipients.
+    if not selected_ids:
+        return selected or []
+    if selected:
+        raise ValueError("Die Auswahl wurde mehrfach übermittelt.")
+    parts = selected_ids.split(",")
+    if any(
+        not item.isascii() or not item.isdecimal() or len(item) > 19 for item in parts
+    ):
+        raise ValueError("Die Empfängerauswahl ist ungültig.")
+    return [int(item) for item in parts]
+
+
 @router.post(CAMPAIGN + "/vorschau", tags=["admin"])
 def campaign_preview(
     request: Request,
     subject: Annotated[str, Form(min_length=1, max_length=255)],
     body: Annotated[str, Form(min_length=1, max_length=10000)],
-    selected: Annotated[list[int], Form()],
+    selected: Annotated[list[int] | None, Form()] = None,
+    selected_ids: Annotated[str, Form()] = "",
     db: Session = database,
     admin_user=manager,
 ):
@@ -85,7 +101,7 @@ def campaign_preview(
     try:
         if not subject.strip() or not body.strip():
             raise ValueError("Betreff und Nachricht dürfen nicht leer sein.")
-        rows = eligible_selected(db, policy, selected)
+        rows = eligible_selected(db, policy, recipient_ids(selected, selected_ids))
         shown_subject, shown_body, shown_html = render_contact_copy(
             db,
             template,
@@ -121,7 +137,8 @@ def campaign_send(
     request: Request,
     subject: Annotated[str, Form(max_length=255)],
     body: Annotated[str, Form(max_length=10000)],
-    selected: Annotated[list[int], Form()],
+    selected: Annotated[list[int] | None, Form()] = None,
+    selected_ids: Annotated[str, Form()] = "",
     db: Session = database,
     admin_user=manager,
 ):
@@ -134,7 +151,12 @@ def campaign_send(
         raise HTTPException(409, detail="Vorschau abgelaufen. Bitte erneut prüfen.")
     try:
         ids = queue_campaign(
-            db, preview["signature"], preview["nonce"], subject, body, selected
+            db,
+            preview["signature"],
+            preview["nonce"],
+            subject,
+            body,
+            recipient_ids(selected, selected_ids),
         )
     except ValueError as exc:
         db.rollback()

@@ -4,12 +4,18 @@
 {% if result %}<p role="status" class="alert alert-info">{{ result }}</p>{% endif %}
 {% if contacts %}
 <form method="post" action="/admin/wiederkontakt/vorschau">
-  <fieldset class="mb-3"><legend>Empfänger:innen mit aktiver Einwilligung</legend>
+  <fieldset class="mb-3" data-contact-selection><legend>Empfänger:innen mit aktiver Einwilligung</legend>
+    <div hidden data-selection-tools class="mb-2">
+      <button type="button" class="btn btn-outline-secondary btn-sm" data-select-all>Alle auswählen</button>
+      <button type="button" class="btn btn-outline-secondary btn-sm" data-clear-all>Auswahl aufheben</button>
+      <output aria-live="polite" class="ms-2" data-selection-count></output>
+    </div>
     {% for c in contacts %}<label class="d-block"><input type="checkbox" name="selected" value="{{ c.id }}"> {{ c.email }}</label>{% endfor %}
   </fieldset>
   <label class="d-block mb-3">Betreff<input name="subject" required maxlength="255" class="form-control"></label>
   <label class="d-block mb-3">Nachricht<textarea name="body" required maxlength="10000" rows="8" class="form-control"></textarea></label>
   {% if policy.rate_count %}<button class="btn btn-primary">Aussendung prüfen</button>{% else %}<p>Die Administration muss zuerst das Versandlimit einrichten.</p>{% endif %}
 </form>
+<script defer src="/static/js/contact-selection.js"></script>
 {% else %}<p>Derzeit gibt es keine bestätigten Adressen mit aktiver Einwilligung.</p>{% endif %}
 {% endblock %}

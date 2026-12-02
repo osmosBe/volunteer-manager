@@ -5,7 +5,7 @@
 <details><summary>Ausgewählte Adressen</summary><ul>{% for c in rows %}<li>{{ c.email }}</li>{% endfor %}</ul></details>
 <article class="card card-body my-3"><h2 class="h5">{{ shown_subject }}</h2>{% if shown_html %}<div inert>{{ shown_html|safe }}</div>{% else %}<pre class="text-wrap">{{ shown_body }}</pre>{% endif %}</article>
 <form method="post" action="/admin/wiederkontakt/senden">
-  {% for c in rows %}<input type="hidden" name="selected" value="{{ c.id }}">{% endfor %}
+  <input type="hidden" name="selected_ids" value="{{ rows|map(attribute='id')|join(',') }}">
   <input type="hidden" name="subject" value="{{ subject }}"><textarea name="body" hidden>{{ body }}</textarea>
   <button class="btn btn-primary">Aussendung jetzt auslösen</button>
   <a href="/admin/wiederkontakt" class="btn btn-outline-secondary">Zurück</a>
