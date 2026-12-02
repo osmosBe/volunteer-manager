@@ -3,13 +3,23 @@
 from datetime import datetime, timezone
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request, status
-from fastapi.responses import JSONResponse
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    UploadFile,
+    status,
+)
+from fastapi.responses import JSONResponse, RedirectResponse
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from app.auth.permissions import require_permission
+from app.api.pdf_documents import download_pdf, read_pdf
+from app.auth.permissions import require_admin_access, require_permission
 from app.config.settings import get_settings
 from app.database.session import get_db
 from app.mail.models import MailMessage, MailRecipient
@@ -21,6 +31,7 @@ from app.mail.service import (
 )
 from app.mail.status import get_last_test_status, record_test_status
 from app.services.admin import record_audit
+from app.services.mail_templates import get_mail_template
 from app.template_engine import templates
 
 router = APIRouter()
@@ -142,3 +153,49 @@ def require_debug_enabled():
 )
 def debug_mail():
     return JSONResponse(mail_diagnostics())
+
+
+guardian_form_path = (
+    "/admin/einstellungen/mail-templates/guardian_consent/blankoformular"
+)
+template_editor = Depends(require_admin_access("manager"))
+
+
+@router.get(guardian_form_path, tags=["admin"])
+def download_blank_guardian_form(
+    db: Session = db_dependency, admin_user=template_editor
+):
+    template = get_mail_template(db, "guardian_consent")
+    if template is None or template.blank_guardian_form is None:
+        raise HTTPException(404)
+    return download_pdf(template.blank_guardian_form, "Einwilligung-Blankoformular.pdf")
+
+
+@router.post(guardian_form_path, tags=["admin"])
+def configure_blank_guardian_form(
+    db: Session = db_dependency,
+    admin_user=template_editor,
+    document: Annotated[UploadFile | None, File()] = None,
+    remove: Annotated[bool, Form()] = False,
+):
+    if (document is not None) == remove:
+        raise HTTPException(
+            422,
+            "Bitte das Formular ersetzen oder entfernen.",
+        )
+    pdf = read_pdf(document, max_mib=1) if document is not None else None
+    template = get_mail_template(db, "guardian_consent")
+    if template is None:
+        raise HTTPException(404)
+    template.blank_guardian_form = pdf
+    record_audit(
+        db,
+        action="mail_template.guardian_form_updated",
+        entity_type="mail_template",
+        entity_id=template.id,
+        changes={"form_attached": pdf is not None},
+    )
+    db.commit()
+    return RedirectResponse(
+        "/admin/einstellungen/mail-templates#guardian-form", status_code=303
+    )

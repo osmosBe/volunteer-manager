@@ -250,6 +250,9 @@ def queue_templated_mail(
         subject=render_template(template.subject_template, values).replace("\n", " "),
         body=body,
         html_body=html_body,
+        blank_guardian_form=(
+            template.blank_guardian_form if key == "guardian_consent" else None
+        ),
         recipient_email=volunteer.email,
         delivery_mode=template.delivery_mode,
     )

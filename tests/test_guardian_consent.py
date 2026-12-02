@@ -309,3 +309,74 @@ def test_manager_creating_a_minor_requests_the_document_with_the_mail_rule(
         assert message.kind == "guardian_consent"
         assert message.recipient_email == "test@example.invalid"
         assert message.sent_at is None
+
+
+def test_blank_form_permissions_and_queued_version(permission_app):
+    from app.services.mail_templates import queue_templated_mail
+
+    client, factory = permission_app
+    url = "/admin/einstellungen/mail-templates/guardian_consent/blankoformular"
+    manager, admin, checkin = map(
+        _role_header, ["Volunteer.Manager", "Volunteer.Admin", "Volunteer.CheckIn"]
+    )
+    blank = PDF.replace(b"/Catalog", b"/BlankForm")
+    files = {"document": ("organisation.pdf", blank, "application/pdf")}
+    with factory() as db:
+        volunteer_id, _ = minor_registration(db, "form")
+        volunteer = db.get(Volunteer, volunteer_id)
+        volunteer.guardian_document = PDF
+        old = queue_templated_mail(db, volunteer, "guardian_consent")
+        db.commit()
+        old_id = old.id
+        assert old.blank_guardian_form is None
+    assert client.get(url, headers=manager).status_code == 404
+    assert client.post(url, headers=checkin, files=files).status_code == 403
+    assert (
+        client.post(
+            url, headers=manager, files={"document": ("bad.pdf", b"no pdf")}
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            url,
+            headers=manager,
+            files={"document": ("large.pdf", b"x" * (1024 * 1024 + 1))},
+        ).status_code
+        == 413
+    )
+    assert (
+        client.post(
+            url, headers=manager, files=files, follow_redirects=False
+        ).status_code
+        == 303
+    )
+    assert client.get(url, headers=checkin).status_code == 403
+    download = client.get(url, headers=admin)
+    assert download.content == blank
+    assert "attachment" in download.headers["Content-Disposition"]
+    with factory() as db:
+        volunteer = db.get(Volunteer, volunteer_id)
+        assert db.get(OutboxMessage, old_id).blank_guardian_form is None
+        new = queue_templated_mail(db, volunteer, "guardian_consent")
+        normal = queue_templated_mail(db, volunteer, "email_verification")
+        db.commit()
+        assert new.blank_guardian_form == blank
+        assert normal.blank_guardian_form is None
+        new_id = new.id
+    assert (
+        client.post(
+            url, headers=admin, data={"remove": "true"}, follow_redirects=False
+        ).status_code
+        == 303
+    )
+    with factory() as db:
+        volunteer = db.get(Volunteer, volunteer_id)
+        assert db.get(OutboxMessage, new_id).blank_guardian_form == blank
+        assert (
+            queue_templated_mail(db, volunteer, "guardian_consent").blank_guardian_form
+            is None
+        )
+        assert volunteer.guardian_document == PDF
+        anonymize_volunteer(db, volunteer)
+        assert db.get(OutboxMessage, new_id).blank_guardian_form is None
