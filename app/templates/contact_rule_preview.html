@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Regel vor dem Speichern prüfen</h1>
+<p>Ausführung: {{ {'automatic':'Automatisch','confirm':'Nach Bestätigung','disabled':'Deaktiviert'}[rule.mode] }}{% if rule.approval_email %} · Freigabeanfragen an {{ rule.approval_email }}{% endif %}</p>
+{% if rule.duration_days %}<p>{{ rule.duration_days }} Tage nach der Zustimmung. Die Erinnerungsmail wird {{ rule.reminder_days }} Tage vor Ablauf fällig.</p>{% endif %}
+{% include "_contact_dates.html" %}
+<form method="post" action="/admin/datenschutz/wiederkontakt/regel">
+  <input type="hidden" name="mode" value="{{ rule.mode }}">
+  {% if rule.duration_days %}<input type="hidden" name="duration" value="{{ rule.duration_days }}">{% endif %}
+  {% if rule.reminder_days %}<input type="hidden" name="lead" value="{{ rule.reminder_days }}">{% endif %}
+  {% if rule.approval_email %}<input type="hidden" name="email" value="{{ rule.approval_email }}">{% endif %}
+  <button class="btn btn-primary">Regel speichern</button> <a href="/admin/datenschutz/wiederkontakt">Abbrechen</a>
+</form>
+{% endblock %}

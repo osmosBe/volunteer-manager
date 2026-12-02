@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from app.database.session import get_session_factory, reserve_sqlite_writer
 from app.models.core import Event, RetentionPolicy, utcnow
+from app.services.contact_schedule import process_contact_schedule
 from app.services.mail_delivery import deliver_automatic_ids, outbox_transport
 from app.services.retention import (
     BATCH_SIZE,
@@ -96,6 +97,15 @@ def main():
                 "Retention %s failed. Check the rule and database availability.", kind
             )
             failures += 1
+    try:
+        # The contact scheduler manages its own commits and isolated deliveries.
+        with sessions() as db:
+            process_contact_schedule(db)
+    except Exception:
+        logger.error(
+            "Contact scheduling failed. Check the rule and database availability."
+        )
+        failures += 1
     return failures
 
 

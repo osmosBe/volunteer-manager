@@ -1,0 +1,6 @@
+{% if schedule %}
+
+<div class="table-responsive"><table class="table"><thead><tr><th>E-Mail-Adresse</th><th>Erinnerungsmail</th><th>Zur Löschung fällig</th></tr></thead><tbody>
+  {% for email,remind,expiry in schedule %}<tr><td>{{ email }}</td><td>{{ remind.strftime('%d.%m.%Y %H:%M UTC') if remind else '–' }}</td><td>{{ expiry.strftime('%d.%m.%Y %H:%M UTC') if expiry else '–' }}</td></tr>{% endfor %}
+</tbody></table></div>
+{% endif %}

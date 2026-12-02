@@ -365,6 +365,45 @@ def test_full_person_erasure_after_last_event_includes_pending_contact_mail(db):
     assert db.get(OutboxMessage, msg_id) is None
 
 
+def test_periodic_entrypoint_runs_contacts_without_draining_transactional_mail(
+    tmp_path, monkeypatch
+):
+    from sqlalchemy.orm import sessionmaker
+
+    from app.models import FutureContact
+    from app.models.future_contact import ContactPolicy
+    from app.services import contact_schedule, retention_schedule
+
+    engine = create_database_engine(f"sqlite:///{tmp_path/'periodic.db'}")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine)
+    monkeypatch.setattr(retention_schedule, "get_session_factory", lambda: factory)
+    monkeypatch.setattr(contact_schedule, "transport_available", lambda *_: False)
+    with factory.begin() as db:
+        event = add_event(db)
+        volunteer = add_registration(db, event, "example@example.invalid")
+        old_mail = add_mail(db, volunteer).id
+        db.add(ContactPolicy(id=1, mode="automatic", duration_days=10, reminder_days=3))
+        db.add(
+            FutureContact(
+                email="remind@example.invalid",
+                consented_at=utcnow() - timedelta(days=8),
+                consent_text="Test",
+                renewed=True,
+            )
+        )
+    assert retention_schedule.main() == 0
+    assert retention_schedule.main() == 0
+    with factory() as db:
+        assert db.get(OutboxMessage, old_mail).attempted_at is None
+        reminders = db.scalars(
+            select(OutboxMessage).where(OutboxMessage.kind == "contact_renewal")
+        ).all()
+        assert len(reminders) == 1
+        assert reminders[0].recipient_email == "remind@example.invalid"
+    engine.dispose()
+
+
 def test_held_event_does_not_block_independent_automatic_event_erasure(db, monkeypatch):
     monkeypatch.setattr("app.services.retention_schedule.BATCH_SIZE", 1)
     now = utcnow()

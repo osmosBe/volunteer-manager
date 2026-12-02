@@ -35,6 +35,7 @@
                 <li class="nav-item dropdown">
                   <button class="nav-link dropdown-toggle{% if request.url.path.startswith('/admin/einstellungen/mail-templates') or request.url.path == '/admin/mail' %} active{% endif %}" type="button" data-bs-toggle="dropdown" aria-expanded="false">Mail</button>
                   <ul class="dropdown-menu">
+                    <li><a class="dropdown-item" href="/admin/wiederkontakt">Weitere Einsätze ankündigen</a></li>
                     <li><a class="dropdown-item" href="/admin/einstellungen/mail-templates">Mailflow & Vorlagen</a></li>
                     {% if navigation.can_manage_system %}
                     <li><a class="dropdown-item" href="/admin/mail">Mail-Test</a></li>
@@ -51,6 +52,7 @@
                   <ul class="dropdown-menu">
                     <li><a class="dropdown-item" href="/admin/branding">Branding</a></li>
                     <li><a class="dropdown-item" href="/admin/einstellungen/rechtliches">Rechtliche Links</a></li>
+                    <li><a class="dropdown-item" href="/admin/datenschutz/wiederkontakt">Wiederkontakt & Versandlimit</a></li>
                     <li><a class="dropdown-item" href="/admin/einstellungen/smtp">SMTP-Einstellungen</a></li>
                     <li><a class="dropdown-item" href="/admin/permissions">Berechtigungen</a></li>
                     <li><a class="dropdown-item" href="/admin/db">Datenbankstatus</a></li>
