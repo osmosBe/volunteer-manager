@@ -1,0 +1,36 @@
+<section class="card card-body mb-4">
+  <h2 class="h4">Einwilligung der erziehungsberechtigten Person</h2>
+  {% if volunteer.age_group.value != "adult" %}
+    <p>Geburtsdatum: {{ volunteer.birth_date.strftime('%d.%m.%Y') if volunteer.birth_date else 'nicht hinterlegt' }}</p>
+    {% if volunteer.guardian_checkin_block %}
+      <p>{{ volunteer.guardian_checkin_block }}</p>
+    {% else %}
+      <p>Dokument geprüft und freigegeben.</p>
+    {% endif %}
+    <form method="post" enctype="multipart/form-data" action="/admin/ehrenamtliche/{{ volunteer.id }}/einwilligung">
+      <label class="form-label" for="guardian-info">Angaben zur erziehungsberechtigten Person</label>
+      <textarea class="form-control mb-2" id="guardian-info" name="guardian_info" maxlength="500" rows="2">{{ volunteer.guardian_info or '' }}</textarea>
+      <label class="form-label" for="guardian-file">Unterschriebene Einwilligung (PDF, max. 5 MiB)</label>
+      <input class="form-control mb-2" id="guardian-file" name="document" type="file" accept="application/pdf">
+      <button class="btn btn-outline-primary">Angaben speichern</button>
+    </form>
+    <details class="mt-3">
+      <summary>Geburtsdatum nach Prüfung korrigieren</summary>
+      <form method="post" class="mt-2" action="/admin/ehrenamtliche/{{ volunteer.id }}/einwilligung/geburtsdatum">
+        <input type="hidden" name="review_key" value="{{ volunteer.guardian_review_key }}">
+        <label class="form-label" for="reviewed-birth-date">Geprüftes Geburtsdatum</label>
+        <input class="form-control mb-2" id="reviewed-birth-date" name="birth_date" type="date" required>
+        <button class="btn btn-outline-primary">Geprüfte Korrektur übernehmen</button>
+      </form>
+    </details>
+  {% endif %}
+  {% if volunteer.guardian_has_document %}
+    <p class="mt-3"><a href="/admin/ehrenamtliche/{{ volunteer.id }}/einwilligung/dokument">Abgelegtes Dokument herunterladen</a></p>
+    {% if volunteer.age_group.value != "adult" and not volunteer.guardian_approved_at %}
+      <form method="post" action="/admin/ehrenamtliche/{{ volunteer.id }}/einwilligung/freigeben">
+        <input type="hidden" name="review_key" value="{{ volunteer.guardian_review_key }}">
+        <button class="btn btn-primary">Geprüftes Dokument freigeben</button>
+      </form>
+    {% endif %}
+  {% endif %}
+</section>

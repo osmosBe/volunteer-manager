@@ -7,6 +7,7 @@ on the same data-integrity rules.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
@@ -55,6 +56,7 @@ CONTACT_FIELD_LIMITS = {
     "last_name": 100,
     "phone": 50,
     "pronouns": 100,
+    "guardian_info": 500,
 }
 
 
@@ -77,6 +79,7 @@ class RegistrationData:
     notes: str | None = None
     future_contact_consent: bool = False
     privacy_version: str = "prototype-1"
+    guardian_info: str | None = None
 
 
 @dataclass(frozen=True)
@@ -109,13 +112,20 @@ def issue_email_verification_token(volunteer: Volunteer) -> str:
     return token
 
 
-def verify_email_token(db: Session, token: str) -> Volunteer | None:
+def verify_email_token(
+    db: Session,
+    token: str,
+    *,
+    on_new_message: Callable[[OutboxMessage], None] | None = None,
+) -> Volunteer | None:
     if not token:
         return None
+    reserve_sqlite_writer(db)
     volunteer = db.scalar(
-        select(Volunteer).where(
-            Volunteer.email_verification_token_hash == hash_edit_token(token)
-        )
+        select(Volunteer)
+        .where(Volunteer.email_verification_token_hash == hash_edit_token(token))
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if volunteer is None:
         return None
@@ -130,7 +140,12 @@ def verify_email_token(db: Session, token: str) -> Volunteer | None:
     volunteer.email_verified_at = utcnow()
     volunteer.email_verification_token_hash = None
     volunteer.email_verification_sent_at = None
+    guardian_message = None
+    if volunteer.age_group != AgeGroup.adult and not volunteer.guardian_approved_at:
+        guardian_message = queue_templated_mail(db, volunteer, "guardian_consent")
     db.commit()
+    if guardian_message is not None and on_new_message is not None:
+        on_new_message(guardian_message)
     return volunteer
 
 
@@ -315,6 +330,11 @@ def create_registration(
         pronouns=(data.pronouns.strip() or None) if data.pronouns is not None else None,
         age_group=age_group,
         birth_date=data.birth_date,
+        guardian_info=(
+            (data.guardian_info or "").strip() or None
+            if age_group != AgeGroup.adult
+            else None
+        ),
         emergency_contact_name=data.emergency_contact_name,
         emergency_contact_phone=data.emergency_contact_phone,
         tshirt_size=data.tshirt_size,
@@ -405,6 +425,15 @@ def update_registration(
     _validate_event_is_open(event)
     shifts = _selected_shifts(db, event, shift_ids)
     age_group = validate_participant_age(event, shifts, data.birth_date)
+    if (
+        volunteer.age_group != AgeGroup.adult
+        and age_group == AgeGroup.adult
+        and volunteer.birth_date != data.birth_date
+    ):
+        raise RegistrationError(
+            "Bitte lass die Änderung auf 18+ vom Veranstaltungsteam prüfen.",
+            "birth_date",
+        )
     selected_ids = {shift.id for shift in shifts}
     active_assignments = {
         assignment.shift_id: assignment
@@ -450,6 +479,16 @@ def update_registration(
         db.add(assignment)
         assignments.append(assignment)
 
+    if (
+        volunteer.first_name != data.first_name.strip()
+        or volunteer.last_name != data.last_name.strip()
+        or volunteer.birth_date != data.birth_date
+        or volunteer.email_normalized != email
+        or volunteer.age_group != age_group
+    ):
+        volunteer.guardian_approved_at = None
+    if volunteer.birth_date != data.birth_date:
+        volunteer.birth_date_verified = False
     volunteer.first_name = data.first_name.strip()
     volunteer.last_name = data.last_name.strip()
     volunteer.email = email
@@ -459,6 +498,13 @@ def update_registration(
     volunteer.pronouns = (
         (data.pronouns.strip() or None) if data.pronouns is not None else None
     )
+    if (
+        volunteer.age_group == AgeGroup.adult
+        and age_group != AgeGroup.adult
+        and volunteer.email_verified_at is not None
+        and email == previous_email
+    ):
+        queue_templated_mail(db, volunteer, "guardian_consent")
     volunteer.birth_date = data.birth_date
     volunteer.age_group = age_group
     volunteer.contact_consent = True
@@ -475,6 +521,7 @@ def update_registration(
                         "email_verification",
                         "email_changed_verification",
                         "edit_link_recovery",
+                        "guardian_consent",
                     ]
                 ),
                 OutboxMessage.sent_at.is_(None),

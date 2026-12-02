@@ -108,6 +108,23 @@ DEFAULT_TEMPLATES = (
         delivery_mode=MANUAL,
     ),
     TemplateDefinition(
+        key="guardian_consent",
+        name="Einwilligung für Minderjährige anfordern",
+        trigger_description=(
+            "Nach Bestätigung der Anmeldeadresse oder wenn das "
+            "Organisationsteam eine minderjährige Person anlegt."
+        ),
+        subject="Einwilligung für deine Teilnahme an {event_name}",
+        body=(
+            "Hallo {first_name},\n\nfür deinen Check-in bei {event_name} brauchen "
+            "wir die unterschriebene Einwilligung einer erziehungsberechtigten "
+            "Person. Bitte schickt das Dokument als PDF per E-Mail an das "
+            "Veranstaltungsteam. Kontakt: {contact_email}."
+            "\n\nWir prüfen das Dokument vor deinem Check-in."
+        ),
+        delivery_mode=AUTOMATIC,
+    ),
+    TemplateDefinition(
         key="registration_rejected",
         name="Anmeldung abgelehnt",
         trigger_description=(

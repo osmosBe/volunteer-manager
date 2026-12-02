@@ -35,7 +35,10 @@ def check_in_assignment(
     other: str | None,
     material_ids: list[int] | None = None,
 ) -> CheckIn:
+    lock_for_update(db, assignment.volunteer)
     lock_for_update(db, assignment)
+    if block := assignment.volunteer.guardian_checkin_block:
+        raise CheckInError(block)
     if assignment.assignment_status not in {
         AssignmentStatus.confirmed,
         AssignmentStatus.checked_in,

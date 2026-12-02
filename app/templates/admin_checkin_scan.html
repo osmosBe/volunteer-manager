@@ -8,7 +8,9 @@
     <p>{{ assignment.shift.starts_at.strftime('%d.%m.%Y %H:%M') }}–{{ assignment.shift.ends_at.strftime('%H:%M') }} Uhr<br>{{ assignment.shift.location or 'Treffpunkt offen' }}</p>
     <p>Status: <strong>{{ assignment.assignment_status.value }}</strong></p>
   </div></div>
-  {% if assignment.assignment_status.value == 'confirmed' %}
+  {% if assignment.assignment_status.value == 'confirmed' and assignment.volunteer.guardian_checkin_block %}
+        <p class="alert alert-warning">{{ assignment.volunteer.guardian_checkin_block }}</p>
+      {% elif assignment.assignment_status.value == 'confirmed' %}
     <form class="card card-body" method="post" action="/admin/check-in/{{ assignment.id }}">
       <h2 class="h5">Material ausgeben und einchecken</h2>
       {% include "_checkin_material_fields.html" %}
