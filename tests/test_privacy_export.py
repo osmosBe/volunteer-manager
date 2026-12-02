@@ -225,3 +225,49 @@ def test_contact_only_copy_and_guardian_review_are_separate(legal_app):  # noqa:
     assert "Nur-Zur-Prüfung" in response.text and "Nur-Zur-Prüfung" not in parser.report
     assert "Fiktives-Dokument" not in response.text and email not in response.text
     assert f"/admin/ehrenamtliche/{minor_id}/einwilligung/dokument" in response.text
+
+
+def test_export_participation_fields(legal_app):  # noqa: F811
+    from datetime import datetime, timezone
+
+    client, factory = legal_app
+    with factory() as db:
+        event, _ = build_shift(db)
+        public = volunteer_for(db, event, 4)
+        legacy = volunteer_for(db, event, 5)
+        public.participation_source = "public"
+        public.participation_requested_at = datetime(
+            2026, 12, 1, 10, tzinfo=timezone.utc
+        )
+        public.email_verified_at = datetime(2026, 12, 1, 11, tzinfo=timezone.utc)
+        legacy.participation_confirmed_at = datetime(
+            2026, 12, 2, 14, tzinfo=timezone.utc
+        )
+        db.commit()
+        selected = [(v.id, v.email) for v in (public, legacy)]
+
+    def preview(ident, address):
+        response = client.post(
+            PATH + "/vorschau",
+            headers=ADMIN,
+            data={
+                "addresses": address,
+                "selected": f"anmeldung-{ident}",
+                "identity_checked": True,
+            },
+        )
+        assert response.status_code == 200
+        parser = PreviewText()
+        parser.feed(response.text)
+        return parser.report
+
+    pending = preview(*selected[0])
+    assert "Anmeldung erfasst über: Öffentliches Anmeldeformular" in pending
+    assert "Teilnahme angefragt am: 2026-12-01T10:" in pending
+    assert "E-Mail bestätigt: 2026-12-01T11:" in pending
+    assert "Teilnahme manuell bestätigt am:" not in pending
+
+    historical = preview(*selected[1])
+    assert "Teilnahme manuell bestätigt am: 2026-12-02T14:" in historical
+    assert "Teilnahme angefragt am:" not in historical
+    assert "Anmeldung erfasst über:" not in historical

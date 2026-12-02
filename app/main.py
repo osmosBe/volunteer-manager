@@ -17,7 +17,7 @@ from fastapi.responses import (
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.api.admin_branding import router as admin_branding_router
@@ -110,6 +110,7 @@ from app.services.mail_templates import (
     queue_templated_mail,
     unknown_placeholders,
 )
+from app.services.participation import approve_participation
 from app.services.qr_codes import qr_svg
 from app.services.retention_schedule import hourly_loop
 from app.services.volunteers import deterministic_email_hash, event_email_in_use
@@ -1658,7 +1659,7 @@ def admin_assignment_qr(
     admin_user=checkin_dependency,
 ):
     assignment = db.get(ShiftAssignment, assignment_id)
-    if assignment is None:
+    if assignment is None or not assignment.offers_checkin_qr:
         raise HTTPException(status_code=404)
     scan_url = str(request.url_for("qr_checkin_scan", assignment_id=assignment.id))
     return Response(
@@ -1675,6 +1676,7 @@ def volunteer_list(
     event_id: str | None = None,
     assignment_status: str = "",
     email_verified: str = "",
+    participation_status: str = "",
     u18: str | None = None,
     db: Session = db_dependency,
     admin_user=admin_dependency,
@@ -1696,6 +1698,10 @@ def volunteer_list(
         parsed_assignment_status = (
             AssignmentStatus(assignment_status) if assignment_status else None
         )
+        if participation_status not in {"", "requested", "confirmed"}:
+            raise QueryFilterError(
+                "participation_status", "Der Teilnahmestatusfilter ist ungültig."
+            )
         if email_verified not in {"", "verified", "pending"}:
             raise QueryFilterError(
                 "email_verified", "Der E-Mail-Statusfilter ist ungültig."
@@ -1712,7 +1718,11 @@ def volunteer_list(
         parsed_assignment_status = None
         filter_error = "Der Zuteilungsstatusfilter ist ungültig."
         status_code = 422
-    statement = select(Volunteer).order_by(Volunteer.last_name, Volunteer.first_name)
+    statement = (
+        select(Volunteer)
+        .options(selectinload(Volunteer.assignments).joinedload(ShiftAssignment.shift))
+        .order_by(Volunteer.last_name, Volunteer.first_name, Volunteer.id)
+    )
     if query.strip() and not filter_error:
         pattern = f"%{query.strip()}%"
         statement = statement.where(
@@ -1729,22 +1739,34 @@ def volunteer_list(
         statement = statement.join(ShiftAssignment).where(
             ShiftAssignment.assignment_status == parsed_assignment_status
         )
+    if participation_status == "requested":
+        statement = statement.where(
+            Volunteer.participation_requested_at.is_not(None),
+            Volunteer.participation_confirmed_at.is_(None),
+        )
+    elif participation_status == "confirmed":
+        statement = statement.where(
+            Volunteer.participation_confirmed_at.is_not(None),
+        )
     if email_verified == "verified":
         statement = statement.where(Volunteer.email_verified_at.is_not(None))
     elif email_verified == "pending":
         statement = statement.where(Volunteer.email_verified_at.is_(None))
+    volunteers = [] if filter_error else list(db.scalars(statement).unique())
+    if participation_status:
+        # Allocation and event data are already loaded for the per-row actions.
+        volunteers = [v for v in volunteers if v.participation_current]
     return templates.TemplateResponse(
         "admin_volunteer_list.html",
         {
             "request": request,
-            "volunteers": (
-                [] if filter_error else list(db.scalars(statement).unique())
-            ),
+            "volunteers": volunteers,
             "query": query,
             "events": events,
             "event_id": parsed_event_id,
             "assignment_status": assignment_status,
             "email_verified": email_verified,
+            "participation_status": participation_status,
             "assignment_statuses": list(AssignmentStatus),
             "volunteer_statuses": list(VolunteerStatus),
             "briefings": list(db.scalars(select(Briefing).order_by(Briefing.title))),
@@ -1922,6 +1944,8 @@ def create_volunteer_admin(
         email_hash=deterministic_email_hash(normalized_email),
         phone=phone.strip() or None,
         age_group=parsed_age_group,
+        participation_source="admin",
+        participation_requested_at=utcnow(),
     )
     db.add(volunteer)
     db.flush()
@@ -1938,6 +1962,35 @@ def create_volunteer_admin(
     if guardian_message is not None and guardian_message.delivery_mode == "automatic":
         deliver_automatic_ids(db, [guardian_message.id], outbox_transport(db))
     return RedirectResponse(url=f"/admin/ehrenamtliche/{volunteer.id}", status_code=303)
+
+
+@app.post("/admin/ehrenamtliche/{volunteer_id}/teilnahme-bestaetigen", tags=["admin"])
+def confirm_participation_submit(
+    volunteer_id: int,
+    db: Session = db_dependency,
+    admin_user=admin_dependency,
+    return_to: Annotated[str, Form()] = "",
+):
+    volunteer = db.get(Volunteer, volunteer_id)
+    if volunteer is None:
+        raise HTTPException(404)
+    try:
+        message = approve_participation(db, volunteer, actor=admin_user.user_id)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc)) from exc
+
+    if message is None:
+        outcome = "bereits-bestaetigt"
+    elif message.delivery_mode == "manual":
+        outcome = "manuell"
+    else:
+        sent = deliver_automatic_ids(db, [message.id], outbox_transport(db))
+        outcome = "versendet" if sent else "ausstehend"
+    path = "/admin/ehrenamtliche"
+    if return_to != "list":
+        path += f"/{volunteer.id}"
+    return RedirectResponse(f"{path}?teilnahmeversand={outcome}", status_code=303)
 
 
 @app.get("/admin/ehrenamtliche/{volunteer_id}", tags=["admin"])
@@ -2481,8 +2534,11 @@ def print_checkin_list(
         db.scalars(
             select(ShiftAssignment)
             .join(Shift)
+            .join(Volunteer)
             .where(
                 Shift.event_id == event_id,
+                Volunteer.participation_allows_checkin
+                | (ShiftAssignment.assignment_status == AssignmentStatus.checked_in),
                 ShiftAssignment.assignment_status.in_(
                     [AssignmentStatus.confirmed, AssignmentStatus.checked_in]
                 ),
@@ -2510,8 +2566,10 @@ def print_qr_checkin_cards(
         db.scalars(
             select(ShiftAssignment)
             .join(Shift)
+            .join(Volunteer)
             .where(
                 Shift.event_id == event_id,
+                Volunteer.participation_allows_checkin,
                 ShiftAssignment.assignment_status == AssignmentStatus.confirmed,
             )
             .order_by(Shift.starts_at, ShiftAssignment.id)

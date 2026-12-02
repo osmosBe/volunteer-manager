@@ -37,7 +37,7 @@ def check_in_assignment(
 ) -> CheckIn:
     lock_for_update(db, assignment.volunteer)
     lock_for_update(db, assignment)
-    if block := assignment.volunteer.guardian_checkin_block:
+    if block := assignment.volunteer.checkin_block:
         raise CheckInError(block)
     if assignment.assignment_status not in {
         AssignmentStatus.confirmed,

@@ -23,6 +23,7 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy import Enum as SAEnum
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
 from app.database.base import Base
@@ -97,6 +98,20 @@ class VolunteerStatus(StringEnum):
     blocked = "blocked"
     archived = "archived"
     deleted_operational_data = "deleted_operational_data"
+
+
+INACTIVE_PARTICIPATION_STATUSES = {
+    VolunteerStatus.rejected,
+    VolunteerStatus.blocked,
+    VolunteerStatus.archived,
+    VolunteerStatus.deleted_operational_data,
+}
+INACTIVE_PARTICIPATION_EVENTS = {
+    EventStatus.archived,
+    EventStatus.completed,
+    EventStatus.closed,
+    EventStatus.draft,
+}
 
 
 class EligibilityStatus(StringEnum):
@@ -287,6 +302,13 @@ class Volunteer(TimestampMixin, Base):
     age_group: Mapped[AgeGroup] = mapped_column(
         SAEnum(AgeGroup, native_enum=False), default=AgeGroup.adult, nullable=False
     )
+    participation_source: Mapped[str | None] = mapped_column(String(12))
+    participation_requested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+    participation_confirmed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
     birth_date: Mapped[date | None] = mapped_column(Date)
     birth_date_verified: Mapped[bool] = mapped_column(
         Boolean, default=False, nullable=False
@@ -351,6 +373,137 @@ class Volunteer(TimestampMixin, Base):
         back_populates="volunteer"
     )
     files: Mapped[list["FileRecord"]] = relationship(back_populates="volunteer")
+
+    @property
+    def participation_pending(self) -> bool:
+        return (
+            self.participation_requested_at is not None
+            and self.participation_confirmed_at is None
+        )
+
+    @property
+    def participation_label(self) -> str:
+        if self.status == VolunteerStatus.rejected:
+            return "Anmeldung abgelehnt"
+        if (
+            self.anonymized_at
+            or self.status == VolunteerStatus.deleted_operational_data
+        ):
+            return "Operative Anmeldedaten gelöscht"
+        if self.status == VolunteerStatus.blocked:
+            return "Anmeldung gesperrt"
+        if self.status == VolunteerStatus.archived:
+            return "Anmeldung archiviert"
+        if self.participation_confirmed_at:
+            return "Teilnahme fix bestätigt"
+        if not self.participation_pending:
+            return "Bestand · Teilnahme bisher nicht gesondert bestätigt"
+        if self.event.status in INACTIVE_PARTICIPATION_EVENTS:
+            return "Veranstaltung nicht aktiv"
+        if not self.participation_assignments_active:
+            return "Keine aktive Schichtanfrage"
+        return "Teilnahme angefragt"
+
+    @property
+    def participation_inactive(self) -> bool:
+        return (
+            bool(self.anonymized_at)
+            or self.status in INACTIVE_PARTICIPATION_STATUSES
+            or self.event.status in INACTIVE_PARTICIPATION_EVENTS
+        )
+
+    @property
+    def participation_requires_verified_email(self) -> bool:
+        if self.participation_source:
+            return self.participation_source == "public"
+        return bool(
+            self.edit_token_hash
+            or any(a.source == AssignmentSource.public for a in self.assignments)
+        )
+
+    @property
+    def participation_assignments_active(self) -> bool:
+        if not self.assignments:
+            return not self.participation_requires_verified_email
+        return any(
+            a.assignment_status
+            in {
+                AssignmentStatus.confirmed,
+                AssignmentStatus.checked_in,
+                AssignmentStatus.pending,
+                AssignmentStatus.proposed,
+                AssignmentStatus.waitlisted,
+            }
+            and a.eligibility_status == EligibilityStatus.eligible
+            and a.shift.status not in {ShiftStatus.cancelled, ShiftStatus.completed}
+            for a in self.assignments
+        )
+
+    @property
+    def participation_current(self) -> bool:
+        """Whether this registration is still relevant for an event decision."""
+        return not self.participation_inactive and self.participation_assignments_active
+
+    @property
+    def participation_approval_block(self) -> str | None:
+        if self.participation_confirmed_at:
+            return "Die Teilnahme wurde bereits bestätigt."
+        if self.participation_inactive:
+            return "Diese Anmeldung ist nicht zur Bestätigung freigegeben."
+        if not self.participation_pending and any(
+            a.assignment_status
+            in {AssignmentStatus.checked_in, AssignmentStatus.attended}
+            or a.checked_in_at is not None
+            for a in self.assignments
+        ):
+            return "Für diese Anmeldung ist bereits eine Teilnahme dokumentiert."
+        if not self.participation_assignments_active:
+            return "Für diese Anmeldung gibt es keine aktive Schichtanfrage mehr."
+        if (
+            self.participation_requires_verified_email
+            and self.email_verified_at is None
+        ):
+            return "Die Bestätigung der E-Mail-Adresse steht noch aus."
+        return None
+
+    @hybrid_property
+    def participation_allows_checkin(self) -> bool:
+        return (
+            self.anonymized_at is None
+            and self.status not in INACTIVE_PARTICIPATION_STATUSES
+            and not self.participation_pending
+            and (
+                self.participation_confirmed_at is None
+                or self.event.status not in INACTIVE_PARTICIPATION_EVENTS
+            )
+        )
+
+    @participation_allows_checkin.inplace.expression
+    @classmethod
+    def _participation_allows_checkin_sql(cls):
+        return (
+            cls.anonymized_at.is_(None)
+            & cls.status.not_in(INACTIVE_PARTICIPATION_STATUSES)
+            & (
+                cls.participation_confirmed_at.is_not(None)
+                | cls.participation_requested_at.is_(None)
+            )
+            & (
+                cls.participation_confirmed_at.is_(None)
+                | ~cls.event.has(Event.status.in_(INACTIVE_PARTICIPATION_EVENTS))
+            )
+        )
+
+    @property
+    def checkin_block(self) -> str | None:
+        if self.participation_pending:
+            return (
+                "Check-in gesperrt. Die Teilnahme muss zuerst vom "
+                "Organisationsteam bestätigt werden."
+            )
+        if not self.participation_allows_checkin:
+            return "Check-in gesperrt. Die Anmeldung ist nicht mehr aktiv."
+        return self.guardian_checkin_block
 
     @property
     def guardian_review_key(self) -> str:
@@ -470,6 +623,17 @@ class ShiftAssignment(TimestampMixin, Base):
     checkin: Mapped["CheckIn | None"] = relationship(
         back_populates="assignment", uselist=False, cascade="all, delete-orphan"
     )
+
+    @property
+    def offers_checkin_qr(self) -> bool:
+        return (
+            self.volunteer.participation_allows_checkin
+            and self.assignment_status
+            in {
+                AssignmentStatus.confirmed,
+                AssignmentStatus.checked_in,
+            }
+        )
 
 
 class CheckIn(TimestampMixin, Base):

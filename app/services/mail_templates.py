@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
@@ -16,6 +16,7 @@ from app.services.mail_layout import (
     render_template,
 )
 
+PARTICIPATION_CONFIRMED = "participation_confirmed"
 AUTOMATIC = "automatic"
 MANUAL = "manual"
 DISABLED = "disabled"
@@ -94,7 +95,8 @@ DEFAULT_TEMPLATES = (
             "Hallo {first_name},\n\n"
             "bitte bestätige deine neue E-Mail-Adresse für {event_name}:\n"
             "{verification_url}\n\n"
-            "Dein bestätigter Anmelde- und Schichtstatus bleibt unverändert."
+            "Die Änderung deiner Adresse hat keinen Einfluss auf deine Teilnahme "
+            "oder deine Schichtzuteilungen."
             "\n\nDein Veranstaltungsteam"
         ),
         delivery_mode=AUTOMATIC,
@@ -154,6 +156,20 @@ DEFAULT_TEMPLATES = (
         delivery_mode=AUTOMATIC,
     ),
     TemplateDefinition(
+        key=PARTICIPATION_CONFIRMED,
+        name="Teilnahme fix bestätigt",
+        trigger_description=(
+            "Wenn das Organisationsteam die Teilnahme ausdrücklich bestätigt."
+        ),
+        subject="Deine Teilnahme an {event_name} ist fix bestätigt",
+        body=(
+            "Hallo {first_name},\n\ndeine Teilnahme an {event_name} ist fix bestätigt. "
+            "Deine Schichtzuteilungen und Wartelistenplätze bleiben bestehen. "
+            "Danke, dass du dabei bist!\n\nDein Veranstaltungsteam"
+        ),
+        delivery_mode=AUTOMATIC,
+    ),
+    TemplateDefinition(
         key="registration_rejected",
         name="Anmeldung abgelehnt",
         trigger_description=(
@@ -179,8 +195,9 @@ DEFAULT_TEMPLATES = (
         subject="Freier Platz bei {event_name}",
         body=(
             "Hallo {first_name},\n\n"
-            "du bist für die Schicht „{shift_title}“ bei {event_name} von der "
-            "Warteliste nachgerückt und nun bestätigt.\n\nDein Veranstaltungsteam"
+            "für die Schicht „{shift_title}“ bei {event_name} ist ein Platz für dich "
+            "frei geworden. Deine Schichtzuteilung wurde aktualisiert.\n\n"
+            "Dein Veranstaltungsteam"
         ),
         delivery_mode=AUTOMATIC,
     ),
@@ -258,3 +275,19 @@ def queue_templated_mail(
     )
     db.add(message)
     return message
+
+
+def disable_pending_participation_mail(
+    db: Session, volunteer_id: int, reason: str
+) -> None:
+    db.execute(
+        update(OutboxMessage)
+        .where(
+            OutboxMessage.volunteer_id == volunteer_id,
+            OutboxMessage.kind == PARTICIPATION_CONFIRMED,
+            OutboxMessage.sent_at.is_(None),
+            OutboxMessage.attempted_at.is_(None),
+            OutboxMessage.delivery_mode.in_([MANUAL, AUTOMATIC]),
+        )
+        .values(delivery_mode=DISABLED, last_error=reason)
+    )

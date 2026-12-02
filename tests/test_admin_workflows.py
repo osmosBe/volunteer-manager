@@ -182,15 +182,18 @@ def test_anonymization_redacts_mail_snapshots(db, already_anonymized):
         # Simulate mail copies retained by an earlier release.
         anonymize_volunteer(db, selected)
 
-    for mode, sent, recipient in [
-        ("automatic", False, original_email),
-        ("manual", False, None),
-        ("automatic", True, original_email),
+    selected.participation_source = "public"
+    selected.participation_requested_at = datetime.now(timezone.utc)
+    selected.participation_confirmed_at = datetime.now(timezone.utc)
+    for kind, mode, sent, recipient in [
+        ("email_verification", "automatic", False, original_email),
+        ("participation_confirmed", "manual", False, None),
+        ("participation_confirmed", "automatic", True, original_email),
     ]:
         db.add(
             OutboxMessage(
                 volunteer_id=selected.id,
-                kind="email_verification",
+                kind=kind,
                 subject=f"Nachricht an {original_email}",
                 body="Fiktiver Bearbeitungslink /anmeldung/testreferenz",
                 html_body="<p>Fiktiver Bearbeitungslink</p>",
@@ -217,6 +220,9 @@ def test_anonymization_redacts_mail_snapshots(db, already_anonymized):
     anonymize_volunteer(db, selected)
     db.expire_all()
 
+    assert selected.participation_source is None
+    assert selected.participation_requested_at is None
+    assert selected.participation_confirmed_at is None
     redacted = db.scalars(records).all()
     assert {m.id: (m.kind, m.created_at, m.sent_at) for m in redacted} == history
     for message in redacted:
@@ -271,9 +277,12 @@ def test_admin_anonymization_updates_contact_exports_and_printouts(db, monkeypat
         f"{print_path}/check-in",
         f"{print_path}/qr-check-in",
     ]
+    qr_path = f"/admin/zuteilungen/{selected.assignments[0].id}/qr.svg"
+    control_assignment_id = other.assignments[0].id
     name, email, phone = selected.last_name, selected.email, selected.phone
 
     with TestClient(app) as client:
+        assert client.get(qr_path).status_code == 200
         for path in [detail_path, *event_outputs]:
             before = client.get(path)
             assert before.status_code == 200
@@ -291,6 +300,11 @@ def test_admin_anonymization_updates_contact_exports_and_printouts(db, monkeypat
         assert result.status_code == 303
         assert result.headers["location"] == detail_path
 
+        assert client.get(qr_path).status_code == 404
+        assert (
+            client.get(f"/admin/zuteilungen/{control_assignment_id}/qr.svg").status_code
+            == 200
+        )
         for path in [detail_path, *event_outputs]:
             after = client.get(path)
             assert after.status_code == 200

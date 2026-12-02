@@ -179,6 +179,15 @@ def registration_sections(db: Session, volunteer: Volunteer) -> list[str]:
             Einwilligungszeitpunkt=volunteer.consented_at,
             Datenschutzhinweis_Version=volunteer.privacy_version,
             E_Mail_bestätigt=volunteer.email_verified_at,
+            Teilnahmestatus=(
+                None if volunteer.anonymized_at else volunteer.participation_label
+            ),
+            Anmeldung_erfasst_über={
+                "public": "Öffentliches Anmeldeformular",
+                "admin": "Verwaltung",
+            }.get(volunteer.participation_source, volunteer.participation_source),
+            Teilnahme_angefragt_am=volunteer.participation_requested_at,
+            Teilnahme_manuell_bestätigt_am=volunteer.participation_confirmed_at,
             Bestätigungsmail_versandt=volunteer.email_verification_sent_at,
             Verwaltungslink_angefordert=volunteer.edit_recovery_requested_at,
             Verwaltungslink_widerrufen=volunteer.edit_token_revoked_at,

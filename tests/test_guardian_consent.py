@@ -20,6 +20,7 @@ from app.models import (
 )
 from app.models.core import utcnow
 from app.services.admin import anonymize_volunteer
+from app.services.participation import approve_participation
 from app.services.registrations import (
     RegistrationError,
     create_registration,
@@ -225,6 +226,12 @@ def test_identity_correction_requires_fresh_review_and_keeps_attendance(permissi
         result.volunteer.guardian_document_digest = hashlib.sha256(PDF).hexdigest()
         result.volunteer.guardian_approved_at = utcnow()
         db.commit()
+        token = re.search(
+            r"/email-bestaetigen/([\w-]+)", result.verification_message.body
+        )[1]
+        assert verify_email_token(db, token) is not None
+        assert result.volunteer.checkin_block
+        approve_participation(db, result.volunteer, actor="manager")
         original_review = result.volunteer.guardian_review_key
     url = f"/admin/ehrenamtliche/{volunteer_id}/einwilligung"
     assert (

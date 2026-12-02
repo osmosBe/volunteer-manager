@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "components/participation.html" import assignment_labels %}
 {% from "components/form_errors.html" import form_error_summary %}
 {% block content %}
 <div class="d-flex justify-content-between align-items-center">
@@ -50,12 +51,12 @@
       <div class="d-flex justify-content-between gap-3">
         <div>
           <h2 class="h5">{{ assignment.volunteer.first_name }} {{ assignment.volunteer.last_name }}</h2>
-          <p>{{ assignment.shift.title }} · {{ assignment.shift.starts_at.strftime('%d.%m. %H:%M') }} · {{ assignment.assignment_status.value }}</p>
+          <p>{{ assignment.shift.title }} · {{ assignment.shift.starts_at.strftime('%d.%m. %H:%M') }} · {{ assignment_labels[assignment.assignment_status.value] }}</p>
         </div>
         <a class="btn btn-outline-secondary align-self-start" href="/admin/check-in/scan/{{ assignment.id }}">QR-Ansicht</a>
       </div>
-      {% if assignment.assignment_status.value == 'confirmed' and assignment.volunteer.guardian_checkin_block %}
-        <p class="alert alert-warning">{{ assignment.volunteer.guardian_checkin_block }}</p>
+      {% if assignment.assignment_status.value == 'confirmed' and assignment.volunteer.checkin_block %}
+        <p class="alert alert-warning">{{ assignment.volunteer.checkin_block }}</p>
       {% elif assignment.assignment_status.value == 'confirmed' %}
         <form method="post" action="/admin/check-in/{{ assignment.id }}">
           {% include "_checkin_material_fields.html" %}

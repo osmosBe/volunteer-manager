@@ -18,7 +18,11 @@ from app.models import (
     VolunteerStatus,
 )
 from app.models.core import utcnow
-from app.services.mail_templates import DISABLED, queue_templated_mail
+from app.services.mail_templates import (
+    DISABLED,
+    disable_pending_participation_mail,
+    queue_templated_mail,
+)
 from app.services.shift_capacity import (
     ACTIVE_ASSIGNMENT_STATUSES,
     OCCUPIED_STATUSES,
@@ -188,6 +192,8 @@ def reject_volunteer(
     clean_reason = reason.strip()
     if not clean_reason:
         raise AdminWorkflowError("Für eine Ablehnung ist eine Begründung erforderlich.")
+    lock_for_update(db, volunteer)
+    disable_pending_participation_mail(db, volunteer.id, "Anmeldung abgelehnt")
     previous_status = volunteer.status
     volunteer.status = VolunteerStatus.rejected
     volunteer.edit_token_revoked_at = utcnow()
@@ -230,6 +236,9 @@ def anonymize_volunteer(db: Session, volunteer: Volunteer) -> Volunteer:
 
     contact_policy(db, lock=True)
     lock_for_update(db, volunteer)
+    volunteer.participation_source = None
+    volunteer.participation_requested_at = None
+    volunteer.participation_confirmed_at = None
     volunteer.guardian_info = None
     volunteer.guardian_document = None
     volunteer.guardian_document_digest = None

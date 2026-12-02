@@ -15,6 +15,7 @@ from app.database.base import Base
 from app.database.session import create_database_engine
 from app.models import (
     AssignmentStatus,
+    AuditLog,
     CheckIn,
     CheckInMaterial,
     Event,
@@ -36,6 +37,7 @@ from app.services.admin import (
 )
 from app.services.checkins import CheckInError, check_in_assignment
 from app.services.edit_recovery import redeem_edit_link, request_edit_link
+from app.services.participation import approve_participation
 from app.services.registrations import (
     DuplicateRegistration,
     RegistrationData,
@@ -43,6 +45,7 @@ from app.services.registrations import (
     create_registration,
     get_volunteer_by_edit_token,
     update_registration,
+    verify_email_token,
 )
 from app.services.shift_capacity import available_places
 
@@ -152,12 +155,68 @@ def test_parallel_edits_do_not_duplicate_the_same_assignment(booking_db):
     assert len(set(first)) == 2
 
 
+def verify_registration(db, result):
+    token = re.search(r"/email-bestaetigen/([\w-]+)", result.verification_message.body)[
+        1
+    ]
+    assert verify_email_token(db, token) is not None
+
+
+def test_parallel_manager_approvals_record_one_decision_and_one_message(booking_db):
+    sessions, event_id, (shift_id, _) = booking_db
+    with sessions() as db:
+        signup = create_registration(
+            db, db.get(Event, event_id), contact(1), [shift_id]
+        )
+        verify_registration(db, signup)
+        volunteer_id = signup.volunteer.id
+    ready = Barrier(2)
+
+    def approve(index):
+        with sessions() as db:
+            volunteer = db.get(Volunteer, volunteer_id)
+            assert volunteer.participation_pending
+            ready.wait(timeout=15)
+            return (
+                approve_participation(db, volunteer, actor=f"manager-{index}")
+                is not None
+            )
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        assert sorted(executor.map(approve, range(2))) == [False, True]
+    with sessions() as db:
+        assert (
+            db.scalar(
+                select(func.count())
+                .select_from(OutboxMessage)
+                .where(
+                    OutboxMessage.volunteer_id == volunteer_id,
+                    OutboxMessage.kind == "participation_confirmed",
+                )
+            )
+            == 1
+        )
+        assert (
+            db.scalar(
+                select(func.count())
+                .select_from(AuditLog)
+                .where(
+                    AuditLog.entity_id == str(volunteer_id),
+                    AuditLog.action == "participation.confirmed",
+                )
+            )
+            == 1
+        )
+
+
 def test_parallel_checkin_reuses_the_original_checkin(booking_db):
     sessions, event_id, (shift_id, _) = booking_db
     with sessions() as db:
         result = create_registration(
             db, db.get(Event, event_id), contact(1), [shift_id]
         )
+        verify_registration(db, result)
+        approve_participation(db, result.volunteer, actor="manager")
         assignment_id = result.assignments[0].id
     ready = Barrier(2)
 
@@ -202,10 +261,12 @@ def test_parallel_checkin_respects_shared_material_stock(booking_db):
         material_id = material.id
     with sessions() as db:
         event = db.get(Event, event_id)
-        assignments = [
-            create_registration(db, event, contact(i), [shift_id]).assignments[0].id
-            for i in range(2)
-        ]
+        assignments = []
+        for i in range(2):
+            signup = create_registration(db, event, contact(i), [shift_id])
+            verify_registration(db, signup)
+            approve_participation(db, signup.volunteer, actor="manager")
+            assignments.append(signup.assignments[0].id)
     ready = Barrier(2)
 
     def issue(assignment_id):

@@ -39,7 +39,10 @@ from app.services.future_contacts import (
     withdraw_address,
 )
 from app.services.mail_links import mail_link_base_url
-from app.services.mail_templates import queue_templated_mail
+from app.services.mail_templates import (
+    disable_pending_participation_mail,
+    queue_templated_mail,
+)
 from app.services.shift_capacity import ACTIVE_ASSIGNMENT_STATUSES, available_places
 from app.services.volunteers import deterministic_email_hash, event_email_in_use
 
@@ -335,6 +338,8 @@ def create_registration(
         privacy_version=data.privacy_version,
         edit_token_hash=hash_edit_token(edit_token),
         status=VolunteerStatus.submitted,
+        participation_source="public",
+        participation_requested_at=utcnow(),
         phone=(data.phone.strip() or None) if data.phone is not None else None,
         pronouns=(data.pronouns.strip() or None) if data.pronouns is not None else None,
         age_group=age_group,
@@ -538,6 +543,9 @@ def update_registration(
         grant_from_registration(db, volunteer)
     queue_templated_mail(db, volunteer, "registration_updated")
     if email != previous_email:
+        disable_pending_participation_mail(
+            db, volunteer.id, "durch E-Mail-Änderung ersetzt"
+        )
         volunteer.edit_recovery_hash = None
         volunteer.edit_recovery_requested_at = None
         pending_verifications = db.scalars(
@@ -575,6 +583,7 @@ def update_registration(
 
 
 def cancel_assignment(db: Session, volunteer: Volunteer, assignment_id: int) -> None:
+    lock_for_update(db, volunteer)
     assignment = db.scalar(
         select(ShiftAssignment).where(
             ShiftAssignment.id == assignment_id,
@@ -585,6 +594,11 @@ def cancel_assignment(db: Session, volunteer: Volunteer, assignment_id: int) -> 
         raise RegistrationError("Die ausgewählte Anmeldung wurde nicht gefunden.")
     assignment.assignment_status = AssignmentStatus.cancelled
     assignment.cancelled_at = utcnow()
+    if (
+        volunteer.participation_confirmed_at
+        and not volunteer.participation_assignments_active
+    ):
+        disable_pending_participation_mail(db, volunteer.id, "Alle Schichten abgesagt")
     queue_templated_mail(
         db,
         volunteer,
