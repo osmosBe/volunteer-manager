@@ -438,3 +438,62 @@ def test_concurrent_recovery_issues_and_redeems_only_once(booking_db):
     with sessions() as db:
         assert get_volunteer_by_edit_token(db, original) is None
         assert get_volunteer_by_edit_token(db, replacements[0]) is not None
+
+
+def test_parallel_template_bootstrap_preserves_existing_customizations(
+    booking_db, monkeypatch
+):
+    from dataclasses import replace
+    from threading import local
+
+    from sqlalchemy import event as sql_event
+
+    from app.models import MailTemplate
+    from app.services import mail_templates
+
+    sessions, _, _ = booking_db
+    engine = sessions.kw["bind"]
+    existing = replace(mail_templates.DEFAULT_TEMPLATES[0], key=uuid4().hex)
+    addition = replace(existing, key=uuid4().hex)
+    monkeypatch.setattr(mail_templates, "DEFAULT_TEMPLATES", (existing,))
+    with sessions.begin() as db:
+        (item,) = mail_templates.ensure_mail_templates(db)
+        item.body_template = "Von der Organisation angepasst"
+    monkeypatch.setattr(mail_templates, "DEFAULT_TEMPLATES", (existing, addition))
+    ready = Barrier(2)
+    state = local()
+
+    def after_first_read(connection, cursor, statement, params, context, many):
+        if (
+            not getattr(state, "seen", False)
+            and statement.startswith("SELECT")
+            and "FROM mail_templates" in statement
+        ):
+            state.seen = True
+            ready.wait(timeout=10)
+
+    def bootstrap(_):
+        with sessions.begin() as db:
+            items = mail_templates.ensure_mail_templates(db)
+            return [(item.key, item.body_template) for item in items]
+
+    sql_event.listen(engine, "after_cursor_execute", after_first_read)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            result = list(pool.map(bootstrap, range(2)))
+        assert (
+            result[0]
+            == result[1]
+            == [
+                (existing.key, "Von der Organisation angepasst"),
+                (addition.key, addition.body),
+            ]
+        )
+    finally:
+        sql_event.remove(engine, "after_cursor_execute", after_first_read)
+        with sessions.begin() as db:
+            db.execute(
+                delete(MailTemplate).where(
+                    MailTemplate.key.in_([existing.key, addition.key])
+                )
+            )

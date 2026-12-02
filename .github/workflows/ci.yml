@@ -74,6 +74,8 @@ jobs:
           alembic current
       - name: Verify PostgreSQL model semantics
         run: pytest tests/test_postgres_migrations.py
+      - name: Verify contact outreach limit under concurrent PostgreSQL reservations
+        run: pytest tests/test_future_contacts.py::test_concurrent_reservations_consume_one_rate_slot
       - name: Verify concurrent registrations and check-ins on PostgreSQL
         run: pytest tests/test_concurrent_bookings.py tests/test_retention.py
 
