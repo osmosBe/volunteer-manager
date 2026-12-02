@@ -84,6 +84,7 @@ from app.services.checkins import (
     check_out_assignment,
 )
 from app.services.email_addresses import EmailAddressError, validate_email_address
+from app.services.event_archive import event_for_update, set_publication
 from app.services.mail_delivery import (
     BATCH_LIMIT,
     MailDeliveryError,
@@ -794,10 +795,8 @@ def create_event(
         accessibility_info=accessibility_info.strip() or None,
         allows_minors=allows_minors,
         goodiebag_offered=goodiebag_offered,
-        archived_at=utcnow() if event_status == EventStatus.archived else None,
-        status=event_status,
-        is_public=is_public,
     )
+    set_publication(event, event_status, is_public)
     db.add(event)
     db.flush()
     record_audit(
@@ -881,7 +880,7 @@ def edit_event_submit(
     status_value: Annotated[str, Form(alias="status")] = EventStatus.draft.value,
     is_public: Annotated[bool, Form()] = False,
 ):
-    event = db.get(Event, event_id)
+    event = event_for_update(db, event_id)
     if event is None:
         raise HTTPException(status_code=404)
     form_values = _event_form_values(
@@ -984,10 +983,7 @@ def edit_event_submit(
     event.accessibility_info = accessibility_info.strip() or None
     event.allows_minors = allows_minors
     event.goodiebag_offered = goodiebag_offered
-    if event.status != event_status:
-        event.archived_at = utcnow() if event_status == EventStatus.archived else None
-    event.status = event_status
-    event.is_public = is_public
+    set_publication(event, event_status, is_public)
     record_audit(
         db,
         action="event.updated",
@@ -1071,14 +1067,14 @@ def duplicate_event(
 def archive_event(
     event_id: int, db: Session = db_dependency, admin_user=admin_dependency
 ):
-    event = db.get(Event, event_id)
+    event = event_for_update(db, event_id)
     if event is None:
         raise HTTPException(status_code=404)
     if event.status != EventStatus.archived:
-        event.archived_at = utcnow()
-    event.status = EventStatus.archived
-    event.is_public = False
-    record_audit(db, action="event.archived", entity_type="event", entity_id=event.id)
+        record_audit(
+            db, action="event.archived", entity_type="event", entity_id=event.id
+        )
+    set_publication(event, EventStatus.archived, False)
     db.commit()
     return RedirectResponse(url="/admin", status_code=303)
 

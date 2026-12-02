@@ -1,6 +1,6 @@
 """Authenticated preview, confirmation and configuration of retention rules."""
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -12,8 +12,17 @@ from app.auth.permissions import (
     require_permission,
 )
 from app.database.session import get_db, reserve_sqlite_writer
-from app.models.core import RetentionPolicy
+from app.models import Event, EventStatus
+from app.models.core import RetentionPolicy, utcnow
+from app.services.admin import record_audit
 from app.services.email_addresses import validate_email_address
+from app.services.event_archive import (
+    archive_evidence,
+    due_date,
+    event_for_update,
+    review_key,
+)
+from app.services.future_contacts import as_utc
 from app.services.retention import (
     BATCH_SIZE,
     LABELS,
@@ -167,3 +176,98 @@ def configure_rule(
             409, "Die Regel wurde geändert. Bitte erneut prüfen."
         ) from exc
     return RedirectResponse(BASE, status_code=303)
+
+
+@router.get(BASE + "/archiv", tags=["admin"])
+def archive_inventory(
+    request: Request,
+    nach: int = Query(default=0, ge=0),
+    admin_user=manager,
+    db: Session = database,
+):
+    archived = db.execute(
+        select(Event.id, Event.name, Event.archived_at)
+        .where(Event.status == EventStatus.archived, Event.id > nach)
+        .order_by(Event.id)
+        .limit(BATCH_SIZE + 1)
+    ).all()
+    policy = db.get(RetentionPolicy, "events")
+    rows = [
+        (item, due_date(item.archived_at, policy)) for item in archived[:BATCH_SIZE]
+    ]
+    return page(
+        request,
+        "retention_archive.html",
+        utc=as_utc,
+        rows=rows,
+        policy=policy,
+        next_id=rows[-1][0].id if len(archived) > BATCH_SIZE else None,
+        now=utcnow(),
+    )
+
+
+@router.get(BASE + "/archiv/{ident}", tags=["admin"])
+def review_archive(
+    request: Request, ident: int, admin_user=manager, db: Session = database
+):
+    event = db.get(Event, ident)
+    if not event or event.status != EventStatus.archived:
+        raise HTTPException(404, "Archivierte Veranstaltung nicht gefunden.")
+    evidence = archive_evidence(db, event)
+    policy = db.get(RetentionPolicy, "events")
+    return page(
+        request,
+        "retention_archive_event.html",
+        utc=as_utc,
+        event=event,
+        evidence=evidence,
+        version=review_key(event, policy),
+        policy=policy,
+        due=due_date(event.archived_at or (evidence and evidence.created_at), policy),
+    )
+
+
+@router.post(BASE + "/archiv/{ident}/fristbeginn", tags=["admin"])
+def set_archive_start(
+    ident: int,
+    source: str = Form(),
+    version: str = Form(),
+    evidence_id: int | None = Form(None),
+    admin_user=manager,
+    db: Session = database,
+):
+    if source not in {"now", "audit"}:
+        raise HTTPException(422, "Bitte den Fristbeginn auswählen.")
+    reserve_sqlite_writer(db)
+    policy = db.scalar(
+        select(RetentionPolicy)
+        .where(RetentionPolicy.kind == "events")
+        .with_for_update()
+    )
+    event = event_for_update(db, ident)
+    if not event or event.status != EventStatus.archived:
+        raise HTTPException(409, "Die Veranstaltung ist nicht mehr archiviert.")
+    if event.archived_at is None:
+        if version != review_key(event, policy):
+            raise HTTPException(
+                409, "Veranstaltung oder Löschregel geändert. Bitte erneut prüfen."
+            )
+        start = utcnow()
+        if source == "audit":
+            entry = archive_evidence(db, event)
+            if entry is None or entry.id != evidence_id:
+                raise HTTPException(
+                    409, "Der Archivnachweis hat sich geändert. Bitte erneut prüfen."
+                )
+            start = entry.created_at
+        event.archived_at = start
+        record_audit(
+            db,
+            action="event.retention_started",
+            entity_type="event",
+            entity_id=event.id,
+            actor=admin_user.user_id or "manager",
+            changes={"source": source, "start": start.isoformat()},
+        )
+        db.commit()
+    return RedirectResponse(f"{BASE}/archiv", status_code=303)

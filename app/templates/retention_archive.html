@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Archivierte Veranstaltungen</h1>
+<p>{% if policy and policy.mode != 'off' %}Löschfrist: {{ policy.days }} Tage · {{ modes[policy.mode] }}.{% else %}Die Löschregel ist aus.{% endif %}</p>
+<table class="table"><thead><tr><th>Veranstaltung</th><th>Fristbeginn (UTC)</th><th>Löschtermin (UTC)</th></tr></thead><tbody>
+{% for event, due in rows %}<tr>
+<td><a href="{{ base }}/archiv/{{ event.id }}">{{ event.name }}</a></td>
+<td>{{ utc(event.archived_at).strftime('%d.%m.%Y %H:%M') if event.archived_at else 'Fristbeginn fehlt' }}</td>
+<td>{% if due %}{{ due.strftime('%d.%m.%Y %H:%M') }}{% if due <= now %} · fällig{% endif %}{% else %}Kein Löschtermin{% endif %}</td>
+</tr>{% else %}<tr><td colspan="3">Keine archivierten Veranstaltungen auf dieser Seite.</td></tr>{% endfor %}
+</tbody></table>
+{% if next_id %}<p><a href="{{ base }}/archiv?nach={{ next_id }}">Weitere archivierte Veranstaltungen</a></p>{% endif %}
+<p><a href="{{ base }}">Zum Datenschutzdashboard</a></p>
+{% endblock %}

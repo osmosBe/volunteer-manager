@@ -8,6 +8,7 @@
 {% for kind, title in rules.items() %}
 {% set policy = policies.get(kind) %}
 <section class="card card-body mb-3"><h3 class="h5">{{ title }}</h3>
+{% if kind == "events" %}<p><a href="{{ base }}/archiv">Archivierte Veranstaltungen und Fristbeginn anzeigen</a></p>{% endif %}
 {% if policy %}<p>{{ modes[policy.mode] }} · {{ policy.days }} Tage{% if policy.recipient %} · {{ policy.recipient }}{% endif %}</p>
 <a href="{{ base }}/regeln/{{ kind }}">Fällige Einträge prüfen</a>{% else %}<p>Aus · Keine Regel gespeichert</p>{% endif %}
 {% if is_admin %}

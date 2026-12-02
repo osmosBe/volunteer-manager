@@ -116,7 +116,11 @@ def public_events(db: Session) -> list[Event]:
 def get_public_event(db: Session, slug: str) -> Event:
     event = db.scalar(
         select(Event)
-        .where(Event.slug == slug, Event.is_public.is_(True))
+        .where(
+            Event.slug == slug,
+            Event.is_public.is_(True),
+            Event.status != EventStatus.archived,
+        )
         .options(
             selectinload(Event.shifts).selectinload(Shift.role),
             selectinload(Event.teams),

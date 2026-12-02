@@ -329,6 +329,21 @@ def test_default_event_seed_is_idempotent(tmp_path):
         assert first.slug == "demo-2026"
 
 
+def test_demo_seed_preserves_an_archived_event_without_teams(tmp_path):
+    engine = create_database_engine(f"sqlite:///{tmp_path / 'archived-seed.db'}")
+    Base.metadata.create_all(engine)
+    with sessionmaker(bind=engine)() as db:
+        event = ensure_default_event(db)
+        event.status = EventStatus.archived
+        db.commit()
+        seeded = ensure_demo_data(db)
+        assert seeded.id == event.id
+        assert seeded.status == EventStatus.archived
+        assert seeded.archived_at is None
+        assert not seeded.is_public
+        assert db.query(Team).count() == 0
+
+
 def test_demo_seed_is_idempotent_and_uses_fictional_contacts(tmp_path):
     engine = create_database_engine(f"sqlite:///{tmp_path / 'demo-seed.db'}")
     Base.metadata.create_all(engine)

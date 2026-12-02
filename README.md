@@ -717,9 +717,16 @@ betroffenen Veranstaltungen und die Identität klären.
 Die Administration prüft und speichert Frist, Ausführungsmodus und
 Bestätigungsadresse je Regel. Jede Installation startet mit deaktivierten Regeln.
 Bei Bestätigung per Mail führt der Link zur Vorschau, die Ausführung erfordert
-eine angemeldete berechtigte Person. Archivierungen vor Einführung des
-Archivierungszeitpunkts bleiben einzeln prüfbar. Die Löschfrist für erfolgreich
-versendete Mails beginnt bei der Übergabe an SMTP oder Graph. Unklare
+eine angemeldete berechtigte Person.
+
+Unter **Archivierte Veranstaltungen und Fristbeginn anzeigen** stehen auch
+Veranstaltungen, für die der Löschtermin noch aussteht. Bei einem fehlenden
+Fristbeginn können Berechtigte den letzten protokollierten Archivstatus prüfen
+und dessen Zeitpunkt übernehmen oder die Frist ab jetzt starten. Bis zur Auswahl
+bleibt das Event von der zeitgesteuerten Löschung ausgenommen.
+
+Die Löschfrist für erfolgreich versendete Mails beginnt bei der Übergabe an
+SMTP oder Graph. Unklare
 Übergaben erfordern die Klärung beim Versanddienst.
 
 Die laufende Anwendung prüft die aktivierten Regeln stündlich, erstmals zur

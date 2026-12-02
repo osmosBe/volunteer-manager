@@ -89,8 +89,9 @@ def ensure_demo_data(db: Session) -> Event:
     """
     ensure_mail_templates(db)
     event = db.scalar(select(Event).where(Event.slug == DEFAULT_EVENT_SLUG))
-    if event is not None and db.scalar(
-        select(Team.id).where(Team.event_id == event.id).limit(1)
+    if event is not None and (
+        event.status == EventStatus.archived
+        or db.scalar(select(Team.id).where(Team.event_id == event.id).limit(1))
     ):
         db.commit()
         return event

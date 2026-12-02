@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>{{ event.name }}</h1>
+<h2 class="h4">Löschfrist der archivierten Veranstaltung</h2>
+{% if event.archived_at %}
+<p>Fristbeginn: {{ utc(event.archived_at).strftime('%d.%m.%Y %H:%M') }} UTC.</p>
+{% if due %}<p>Löschtermin: {{ due.strftime('%d.%m.%Y %H:%M') }} UTC · {{ modes[policy.mode] }}.</p>{% else %}<p>Die Löschregel ist aus.</p>{% endif %}
+{% else %}
+<p>Für diese archivierte Veranstaltung fehlt der Fristbeginn. Bis er festgelegt ist, überspringt die Löschregel die Veranstaltung.</p>
+{% if evidence %}
+<p>Der letzte belegte Archivstatus (Protokolleintrag #{{ evidence.id }}) stammt vom {{ utc(evidence.created_at).strftime('%d.%m.%Y %H:%M') }} UTC. {% if due %}Mit diesem Fristbeginn wird die Veranstaltung am {{ due.strftime('%d.%m.%Y %H:%M') }} UTC fällig. Bei automatischer Löschung kann ein bereits erreichter Termin im nächsten Regellauf ausgeführt werden.{% endif %}</p>
+<form method="post" action="{{ base }}/archiv/{{ event.id }}/fristbeginn" class="mb-3">
+<input type="hidden" name="version" value="{{ version }}"><input type="hidden" name="source" value="audit"><input type="hidden" name="evidence_id" value="{{ evidence.id }}">
+<button class="btn btn-outline-primary">Belegten Zeitpunkt als Fristbeginn übernehmen</button></form>
+{% endif %}
+<form method="post" action="{{ base }}/archiv/{{ event.id }}/fristbeginn" class="mb-3">
+<input type="hidden" name="version" value="{{ version }}"><input type="hidden" name="source" value="now"><button class="btn btn-outline-primary">Löschfrist ab jetzt starten</button></form>
+{% endif %}
+<p><a href="{{ base }}/vorschau/event/{{ event.id }}">Endgültige Löschung einzeln prüfen</a></p>
+<p><a href="{{ base }}/archiv">Alle archivierten Veranstaltungen</a></p>
+{% endblock %}
