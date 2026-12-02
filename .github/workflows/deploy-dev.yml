@@ -266,6 +266,9 @@ jobs:
           fi
           echo "DEV revision, Alembic migration, liveness, readiness, branding and demo-mode presentation passed for $EXPECTED_VERSION."
 
+      - name: Verify effective DEV ingress and authentication settings
+        run: bash scripts/check_dev_ingress.sh
+
       - name: Diagnose failed DEV deployment
         if: failure()
         run: |
