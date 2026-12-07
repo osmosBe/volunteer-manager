@@ -88,7 +88,11 @@ def test_public_registration_and_cancellation_flow(tmp_path):
         )
         valid_form = client.get("/veranstaltungen/volunteer-test/anmeldung")
         assert "data-form-error-summary" not in valid_form.text
-        assert "/static/js/forms.js" in valid_form.text
+        registration_assets = _PageAssets()
+        registration_assets.feed(valid_form.text)
+        assert registration_assets.urls.index(
+            "/static/js/forms.js"
+        ) < registration_assets.urls.index("/static/js/registration-form.js")
         for field_name, max_length in {
             "first_name": 100,
             "last_name": 100,
