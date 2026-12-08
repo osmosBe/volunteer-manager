@@ -74,7 +74,7 @@ That separation keeps the same application image usable in Azure Container Apps,
 - Mobile event check-in, QR scan, check-out, material returns, and optional
   Goodiebag hand-out tracking with event defaults and per-shift overrides
 - Print views for shift plans, check-in lists, and QR cards
-- Contact and shift exports: use the XLSX download in the admin UI for spreadsheet work. Cells are written as text, preserving phone prefixes and leading zeroes. The legacy CSV URLs remain available for imports; formula-like values are marked as text there, so they are not byte-for-byte data exports. Do not rely on that CSV protection after resaving in a spreadsheet.
+- Contact and shift exports: use the XLSX download in the admin UI for spreadsheet work. Cells are written as text, preserving phone prefixes and leading zeroes. The legacy comma-delimited UTF-8 CSV URLs remain available for imports. Formula-like values, including phone numbers beginning with +, receive a leading apostrophe, so validate existing imports before relying on unchanged field values. Do not rely on that CSV protection after resaving in a spreadsheet.
 
 ### Guardian consent at check-in
 
