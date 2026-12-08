@@ -102,6 +102,15 @@ def test_checkin_requires_both_conditions_for_this_registration(
         f"/admin/check-in/{assignment_id}", headers=role, follow_redirects=False
     )
     assert result.status_code == (303 if has_document and approved else 422)
+    if has_document and approved:
+        for path in ("/admin/check-in", f"/admin/check-in/scan/{assignment_id}"):
+            checkout = client.get(path, headers=role)
+            assert ">U18</span>" in checkout.text
+            assert (
+                f'action="/admin/check-in/{assignment_id}/check-out"' in checkout.text
+            )
+            assert document_url not in checkout.text
+            assert document_url in client.get(path, headers=manager).text
     if not has_document:
         assert "das unterschriebene Dokument" in result.text
     if not approved:
