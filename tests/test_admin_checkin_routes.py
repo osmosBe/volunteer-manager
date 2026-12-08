@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
 
@@ -23,7 +24,8 @@ from app.models import (
 from app.services.volunteers import deterministic_email_hash, normalize_email
 
 
-def test_admin_checkin_and_material_return_smoke_flow(tmp_path):
+@pytest.mark.parametrize("cancel_via", [None, "bearbeiten", "status", "loeschen"])
+def test_admin_checkin_and_material_return_smoke_flow(tmp_path, cancel_via):
     engine = create_database_engine(f"sqlite:///{tmp_path / 'checkin-route.db'}")
     Base.metadata.create_all(engine)
     Session = sessionmaker(bind=engine)
@@ -76,12 +78,28 @@ def test_admin_checkin_and_material_return_smoke_flow(tmp_path):
             shift=shift,
             assignment_status=AssignmentStatus.confirmed,
         )
+        later_email = "later@example.invalid"
+        later = Volunteer(
+            event=event,
+            first_name="Zweite",
+            last_name="Ankunft",
+            email=later_email,
+            email_normalized=normalize_email(later_email),
+            email_hash=deterministic_email_hash(later_email),
+            age_group=AgeGroup.adult,
+        )
+        later_assignment = ShiftAssignment(
+            volunteer=later, shift=shift, assignment_status=AssignmentStatus.confirmed
+        )
+        db.add(later_assignment)
         db.add_all(
             [event, team, role, radio_material, flyers, shift, volunteer, assignment]
         )
         db.commit()
         event_id = event.id
         assignment_id = assignment.id
+        later_id = later_assignment.id
+        shift_id = shift.id
         radio_material_id = radio_material.id
         flyers_id = flyers.id
 
@@ -114,6 +132,39 @@ def test_admin_checkin_and_material_return_smoke_flow(tmp_path):
             follow_redirects=False,
         )
         assert response.status_code == 303
+        if cancel_via:
+            data = {"status": "cancelled", "needed_count": 2}
+            if cancel_via == "bearbeiten":
+                data.update(
+                    title="Infostand",
+                    starts_at=start.isoformat(),
+                    ends_at=(start + timedelta(hours=2)).isoformat(),
+                )
+            cancelled = client.post(
+                f"/admin/schichten/{shift_id}/{cancel_via}",
+                data=data,
+                follow_redirects=False,
+            )
+            assert cancelled.status_code == 303
+            blocked = client.get(f"/admin/check-in/scan/{later_id}")
+            assert "Diese Schicht wurde abgesagt" in blocked.text
+            assert "Jetzt einchecken" not in blocked.text
+            found = client.get("/admin/check-in", params={"query": "Ankunft"})
+            assert "Diese Schicht wurde abgesagt" in found.text
+            assert f'action="/admin/check-in/{later_id}"' not in found.text
+            rejected = client.post(
+                f"/admin/check-in/{later_id}", follow_redirects=False
+            )
+            assert rejected.status_code == 422
+            assert "Kein neuer Check-in" in rejected.text
+            printed = client.get(f"/admin/veranstaltungen/{event_id}/druck/check-in")
+            assert "Zweite Ankunft" not in printed.text
+            assert "Demo Checkin" in printed.text
+            assert "Nur Check-out / Rückgabe" in printed.text
+            cards = client.get(f"/admin/veranstaltungen/{event_id}/druck/qr-check-in")
+            assert "Zweite Ankunft" not in cards.text
+            with Session() as db:
+                assert db.get(ShiftAssignment, later_id).checkin is None
         checkout_page = client.get("/admin/check-in")
         assert checkout_page.status_code == 200
         assert "beim Check-out zurücknehmen" in checkout_page.text

@@ -55,8 +55,8 @@
         </div>
         <a class="btn btn-outline-secondary align-self-start" href="/admin/check-in/scan/{{ assignment.id }}">QR-Ansicht</a>
       </div>
-      {% if assignment.assignment_status.value == 'confirmed' and assignment.volunteer.checkin_block %}
-        <p class="alert alert-warning">{{ assignment.volunteer.checkin_block }}</p>
+      {% if assignment.assignment_status.value == 'confirmed' and arrival_block(assignment) %}
+        <p class="alert alert-warning">{{ arrival_block(assignment) }}</p>
       {% elif assignment.assignment_status.value == 'confirmed' %}
         <form method="post" action="/admin/check-in/{{ assignment.id }}">
           {% include "_checkin_material_fields.html" %}
