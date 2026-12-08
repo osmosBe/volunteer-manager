@@ -1,10 +1,8 @@
 import asyncio
-import csv
 import logging
 from contextlib import asynccontextmanager
 from datetime import date, datetime, time
-from io import StringIO
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import (
     BackgroundTasks,
@@ -20,7 +18,6 @@ from fastapi.responses import (
     JSONResponse,
     RedirectResponse,
     Response,
-    StreamingResponse,
 )
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
@@ -98,6 +95,7 @@ from app.services.checkins import (
 )
 from app.services.email_addresses import EmailAddressError, validate_email_address
 from app.services.event_archive import event_for_update, set_publication
+from app.services.event_exports import table_download
 from app.services.mail_delivery import (
     BATCH_LIMIT,
     MailDeliveryError,
@@ -2652,23 +2650,14 @@ def print_qr_checkin_cards(
     )
 
 
-def csv_download(
-    filename: str, header: list[str], rows: list[list[str]]
-) -> StreamingResponse:
-    output = StringIO()
-    writer = csv.writer(output)
-    writer.writerow(header)
-    writer.writerows(rows)
-    return StreamingResponse(
-        iter([output.getvalue()]),
-        media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
-
-
-@app.get("/admin/export/veranstaltungen/{event_id}/kontakte.csv", tags=["admin"])
+@app.get(
+    "/admin/export/veranstaltungen/{event_id}/kontakte.{file_format}", tags=["admin"]
+)
 def export_event_contacts(
-    event_id: int, db: Session = db_dependency, admin_user=admin_dependency
+    event_id: int,
+    file_format: Literal["csv", "xlsx"],
+    db: Session = db_dependency,
+    admin_user=admin_dependency,
 ):
     event = db.get(Event, event_id)
     if event is None:
@@ -2680,16 +2669,22 @@ def export_event_contacts(
             .order_by(Volunteer.last_name, Volunteer.first_name)
         )
     )
-    return csv_download(
-        f"{event.slug}-kontakte.csv",
+    return table_download(
+        f"{event.slug}-kontakte",
+        file_format,
         ["Vorname", "Nachname", "E-Mail", "Telefonnummer"],
         [[v.first_name, v.last_name, v.email, v.phone or ""] for v in volunteers],
     )
 
 
-@app.get("/admin/export/veranstaltungen/{event_id}/schichten.csv", tags=["admin"])
+@app.get(
+    "/admin/export/veranstaltungen/{event_id}/schichten.{file_format}", tags=["admin"]
+)
 def export_event_assignments(
-    event_id: int, db: Session = db_dependency, admin_user=admin_dependency
+    event_id: int,
+    file_format: Literal["csv", "xlsx"],
+    db: Session = db_dependency,
+    admin_user=admin_dependency,
 ):
     event = db.get(Event, event_id)
     if event is None:
@@ -2702,8 +2697,9 @@ def export_event_assignments(
             .order_by(ShiftAssignment.shift_id)
         )
     )
-    return csv_download(
-        f"{event.slug}-schichten.csv",
+    return table_download(
+        f"{event.slug}-schichten",
+        file_format,
         [
             "Schicht",
             "Beginn",
