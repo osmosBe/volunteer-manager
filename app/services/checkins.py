@@ -10,6 +10,7 @@ from app.models import (
     CheckInMaterial,
     Shift,
     ShiftAssignment,
+    ShiftStatus,
     TeamMaterial,
 )
 from app.models.core import utcnow
@@ -25,6 +26,12 @@ def goodiebag_is_offered(shift: Shift) -> bool:
     return shift.goodiebag_is_offered
 
 
+def arrival_block(assignment: ShiftAssignment) -> str | None:
+    if assignment.shift.status == ShiftStatus.cancelled:
+        return "Diese Schicht wurde abgesagt. Kein neuer Check-in möglich."
+    return assignment.volunteer.checkin_block
+
+
 def check_in_assignment(
     db: Session,
     assignment: ShiftAssignment,
@@ -36,8 +43,10 @@ def check_in_assignment(
     material_ids: list[int] | None = None,
 ) -> CheckIn:
     lock_for_update(db, assignment.volunteer)
+    # Match the volunteer → shift → assignment ordering used by allocation.
+    lock_for_update(db, assignment.shift)
     lock_for_update(db, assignment)
-    if block := assignment.volunteer.checkin_block:
+    if block := arrival_block(assignment):
         raise CheckInError(block)
     if assignment.assignment_status not in {
         AssignmentStatus.confirmed,

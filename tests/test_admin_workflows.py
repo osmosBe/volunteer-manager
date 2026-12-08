@@ -1,4 +1,6 @@
 from datetime import datetime, timedelta, timezone
+from io import BytesIO
+from zipfile import ZipFile
 
 import pytest
 from fastapi.testclient import TestClient
@@ -282,6 +284,20 @@ def test_admin_anonymization_updates_contact_exports_and_printouts(db, monkeypat
     name, email, phone = selected.last_name, selected.email, selected.phone
 
     with TestClient(app) as client:
+        for report in ("kontakte", "schichten"):
+            path = f"/admin/export/veranstaltungen/{event.id}/{report}.xlsx"
+            workbook = client.get(path)
+            assert workbook.status_code == 200
+            assert workbook.headers["content-type"].endswith("spreadsheetml.sheet")
+            assert (
+                f'filename="{event.slug}-{report}.xlsx"'
+                in workbook.headers["content-disposition"]
+            )
+            with ZipFile(BytesIO(workbook.content)) as archive:
+                cells = archive.read("xl/sharedStrings.xml").decode("utf-8")
+                assert name in cells
+                if report == "kontakte":
+                    assert phone in cells
         assert client.get(qr_path).status_code == 200
         for path in [detail_path, *event_outputs]:
             before = client.get(path)

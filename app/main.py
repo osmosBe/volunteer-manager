@@ -1,10 +1,8 @@
 import asyncio
-import csv
 import logging
 from contextlib import asynccontextmanager
 from datetime import date, datetime, time
-from io import StringIO
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import (
     BackgroundTasks,
@@ -20,7 +18,6 @@ from fastapi.responses import (
     JSONResponse,
     RedirectResponse,
     Response,
-    StreamingResponse,
 )
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
@@ -49,7 +46,7 @@ from app.auth.permissions import (
 from app.auth.provider import get_current_user
 from app.config.settings import get_settings
 from app.database.diagnostics import safe_database_diagnostics
-from app.database.session import database_status, get_db
+from app.database.session import database_status, get_db, reserve_sqlite_writer
 from app.forms.query_filters import (
     QueryFilterError,
     parse_checkbox,
@@ -93,11 +90,13 @@ from app.services.briefing_mail import (
 )
 from app.services.checkins import (
     CheckInError,
+    arrival_block,
     check_in_assignment,
     check_out_assignment,
 )
 from app.services.email_addresses import EmailAddressError, validate_email_address
 from app.services.event_archive import event_for_update, set_publication
+from app.services.event_exports import table_download
 from app.services.mail_delivery import (
     BATCH_LIMIT,
     MailDeliveryError,
@@ -1439,6 +1438,19 @@ def edit_shift_form(
     )
 
 
+def _shift_for_edit(db: Session, shift_id: int) -> Shift:
+    reserve_sqlite_writer(db)
+    shift = db.scalar(
+        select(Shift)
+        .where(Shift.id == shift_id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    )
+    if shift is None:
+        raise HTTPException(status_code=404)
+    return shift
+
+
 @app.post("/admin/schichten/{shift_id}/bearbeiten", tags=["admin"])
 def edit_shift_submit(
     shift_id: int,
@@ -1455,9 +1467,7 @@ def edit_shift_submit(
     goodiebag_override: Annotated[str, Form()] = "inherit",
     status_value: Annotated[str, Form(alias="status")] = ShiftStatus.open.value,
 ):
-    shift = db.get(Shift, shift_id)
-    if shift is None:
-        raise HTTPException(status_code=404)
+    shift = _shift_for_edit(db, shift_id)
     error = None
     if not title.strip() or starts_at is None or ends_at is None:
         error = "Titel, Beginn und Ende sind erforderlich."
@@ -1520,9 +1530,7 @@ def edit_shift_submit(
 def delete_or_cancel_shift(
     shift_id: int, db: Session = db_dependency, admin_user=admin_dependency
 ):
-    shift = db.get(Shift, shift_id)
-    if shift is None:
-        raise HTTPException(status_code=404)
+    shift = _shift_for_edit(db, shift_id)
     event_id = shift.event_id
     if shift.assignments:
         shift.status = ShiftStatus.cancelled
@@ -1543,9 +1551,7 @@ def update_shift_status(
     status_value: Annotated[str, Form(alias="status")] = ShiftStatus.open.value,
     needed_count: Annotated[int, Form()] = 1,
 ):
-    shift = db.get(Shift, shift_id)
-    if shift is None:
-        raise HTTPException(status_code=404)
+    shift = _shift_for_edit(db, shift_id)
     try:
         new_status = ShiftStatus(status_value)
     except ValueError as exc:
@@ -1637,6 +1643,7 @@ def checkin_page(
         {
             "request": request,
             "assignments": assignments,
+            "arrival_block": arrival_block,
             "events": events,
             "query": query,
             "event_id": parsed_event_id,
@@ -1657,7 +1664,8 @@ def qr_checkin_scan(
     if assignment is None:
         raise HTTPException(status_code=404)
     return templates.TemplateResponse(
-        "admin_checkin_scan.html", {"request": request, "assignment": assignment}
+        "admin_checkin_scan.html",
+        {"request": request, "assignment": assignment, "arrival_block": arrival_block},
     )
 
 
@@ -2608,7 +2616,10 @@ def print_checkin_list(
             .join(Volunteer)
             .where(
                 Shift.event_id == event_id,
-                Volunteer.participation_allows_checkin
+                (
+                    Volunteer.participation_allows_checkin
+                    & (Shift.status != ShiftStatus.cancelled)
+                )
                 | (ShiftAssignment.assignment_status == AssignmentStatus.checked_in),
                 ShiftAssignment.assignment_status.in_(
                     [AssignmentStatus.confirmed, AssignmentStatus.checked_in]
@@ -2619,7 +2630,13 @@ def print_checkin_list(
     )
     return templates.TemplateResponse(
         "print_checkin_list.html",
-        {"request": request, "event": event, "assignments": assignments},
+        {
+            "request": request,
+            "event": event,
+            "assignments": assignments,
+            "arrival_block": arrival_block,
+            "printed_at": utcnow(),
+        },
     )
 
 
@@ -2641,6 +2658,7 @@ def print_qr_checkin_cards(
             .where(
                 Shift.event_id == event_id,
                 Volunteer.participation_allows_checkin,
+                Shift.status != ShiftStatus.cancelled,
                 ShiftAssignment.assignment_status == AssignmentStatus.confirmed,
             )
             .order_by(Shift.starts_at, ShiftAssignment.id)
@@ -2652,23 +2670,14 @@ def print_qr_checkin_cards(
     )
 
 
-def csv_download(
-    filename: str, header: list[str], rows: list[list[str]]
-) -> StreamingResponse:
-    output = StringIO()
-    writer = csv.writer(output)
-    writer.writerow(header)
-    writer.writerows(rows)
-    return StreamingResponse(
-        iter([output.getvalue()]),
-        media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
-
-
-@app.get("/admin/export/veranstaltungen/{event_id}/kontakte.csv", tags=["admin"])
+@app.get(
+    "/admin/export/veranstaltungen/{event_id}/kontakte.{file_format}", tags=["admin"]
+)
 def export_event_contacts(
-    event_id: int, db: Session = db_dependency, admin_user=admin_dependency
+    event_id: int,
+    file_format: Literal["csv", "xlsx"],
+    db: Session = db_dependency,
+    admin_user=admin_dependency,
 ):
     event = db.get(Event, event_id)
     if event is None:
@@ -2680,16 +2689,22 @@ def export_event_contacts(
             .order_by(Volunteer.last_name, Volunteer.first_name)
         )
     )
-    return csv_download(
-        f"{event.slug}-kontakte.csv",
+    return table_download(
+        f"{event.slug}-kontakte",
+        file_format,
         ["Vorname", "Nachname", "E-Mail", "Telefonnummer"],
         [[v.first_name, v.last_name, v.email, v.phone or ""] for v in volunteers],
     )
 
 
-@app.get("/admin/export/veranstaltungen/{event_id}/schichten.csv", tags=["admin"])
+@app.get(
+    "/admin/export/veranstaltungen/{event_id}/schichten.{file_format}", tags=["admin"]
+)
 def export_event_assignments(
-    event_id: int, db: Session = db_dependency, admin_user=admin_dependency
+    event_id: int,
+    file_format: Literal["csv", "xlsx"],
+    db: Session = db_dependency,
+    admin_user=admin_dependency,
 ):
     event = db.get(Event, event_id)
     if event is None:
@@ -2702,8 +2717,9 @@ def export_event_assignments(
             .order_by(ShiftAssignment.shift_id)
         )
     )
-    return csv_download(
-        f"{event.slug}-schichten.csv",
+    return table_download(
+        f"{event.slug}-schichten",
+        file_format,
         [
             "Schicht",
             "Beginn",
