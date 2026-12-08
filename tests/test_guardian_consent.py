@@ -80,13 +80,24 @@ def test_checkin_requires_both_conditions_for_this_registration(
         db.commit()
 
     role = _role_header("Volunteer.CheckIn")
+    manager = _role_header("Volunteer.Manager")
+    admin = _role_header("Volunteer.Admin")
+    document_url = f"/admin/ehrenamtliche/{volunteer_id}/einwilligung/dokument"
     for path in ("/admin/check-in", f"/admin/check-in/scan/{assignment_id}"):
         page = client.get(path, headers=role)
         assert page.status_code == 200
         assert (f'action="/admin/check-in/{assignment_id}"' in page.text) == (
             has_document and approved
         )
+        assert ">U18</span>" in page.text
         assert "/einwilligung/dokument" not in page.text
+        if has_document and approved:
+            assert "Einwilligung geprüft" in page.text
+        for viewer in (manager, admin):
+            privileged = client.get(path, headers=viewer)
+            assert privileged.status_code == 200
+            assert (f'href="{document_url}"' in privileged.text) == has_document
+    assert client.get(document_url, headers=role).status_code == 403
     result = client.post(
         f"/admin/check-in/{assignment_id}", headers=role, follow_redirects=False
     )

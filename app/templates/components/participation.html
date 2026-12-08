@@ -20,7 +20,7 @@
   {% endif %}
 {% endmacro %}
 
-{% macro guardian_status(volunteer, link=false) %}
+{% macro guardian_status(volunteer, link=false, document_link=false) %}
   {% if volunteer.age_group.value != 'adult' %}
     <div class="mt-1">
       <span class="badge text-bg-light border">U18</span>
@@ -33,6 +33,9 @@
         {% else %}
           {% if link %}<a class="small" href="/admin/ehrenamtliche/{{ volunteer.id }}#einwilligung">Dokument prüfen</a>
           {% else %}<span class="small">Dokument prüfen</span>{% endif %}
+        {% endif %}
+        {% if document_link and volunteer.guardian_has_document %}
+          <a class="small ms-1" href="/admin/ehrenamtliche/{{ volunteer.id }}/einwilligung/dokument">Einwilligung (PDF)</a>
         {% endif %}
       {% endif %}
     </div>
