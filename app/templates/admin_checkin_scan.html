@@ -7,7 +7,7 @@
   <div class="card mb-3"><div class="card-body">
     <h2 class="h5">{{ assignment.shift.title }}</h2>
     <p>{{ assignment.shift.starts_at.strftime('%d.%m.%Y %H:%M') }}–{{ assignment.shift.ends_at.strftime('%H:%M') }} Uhr<br>{{ assignment.shift.location or 'Treffpunkt offen' }}</p>
-    <p>Status: <strong>{{ assignment_labels[assignment.assignment_status.value] }}</strong></p>
+    <p>Zuteilungsstatus: <strong>{{ assignment_labels[assignment.assignment_status.value] }}</strong></p>
   </div></div>
   {% if assignment.assignment_status.value == 'confirmed' and arrival_block(assignment) %}
     <p class="alert alert-warning">{{ arrival_block(assignment) }}</p>

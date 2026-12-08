@@ -1580,7 +1580,9 @@ def update_shift_status(
 def promote_waitlist(
     shift_id: int, db: Session = db_dependency, admin_user=admin_dependency
 ):
-    shift = _shift_for_edit(db, shift_id)
+    shift = db.get(Shift, shift_id)
+    if shift is None:
+        raise HTTPException(status_code=404)
     try:
         assignment = promote_first_waitlisted(db, shift)
     except AdminWorkflowError as exc:
@@ -2635,6 +2637,7 @@ def print_checkin_list(
             "event": event,
             "assignments": assignments,
             "arrival_block": arrival_block,
+            "printed_at": utcnow(),
         },
     )
 

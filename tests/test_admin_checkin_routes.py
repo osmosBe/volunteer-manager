@@ -161,6 +161,8 @@ def test_admin_checkin_and_material_return_smoke_flow(tmp_path, cancel_via):
             assert "Zweite Ankunft" not in printed.text
             assert "Demo Checkin" in printed.text
             assert "Nur Check-out / Rückgabe" in printed.text
+            assert "Stand:" in printed.text
+            assert "durch einen neuen Ausdruck ersetzen" in printed.text
             cards = client.get(f"/admin/veranstaltungen/{event_id}/druck/qr-check-in")
             assert "Zweite Ankunft" not in cards.text
             with Session() as db:
