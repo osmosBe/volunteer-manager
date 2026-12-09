@@ -14,6 +14,7 @@ from app.models import (
     OutboxMessage,
     Shift,
     ShiftAssignment,
+    ShiftStatus,
     Volunteer,
     VolunteerStatus,
 )
@@ -160,6 +161,10 @@ def assign_volunteer(
 
 def promote_first_waitlisted(db: Session, shift: Shift) -> ShiftAssignment:
     lock_for_update(db, shift)
+    if shift.status in {ShiftStatus.closed, ShiftStatus.cancelled}:
+        raise AdminWorkflowError(
+            "Für geschlossene oder abgesagte Schichten ist kein Nachrücken möglich."
+        )
     if available_places(db, shift) == 0:
         raise AdminWorkflowError("Die Schicht hat derzeit keinen freien Platz.")
     assignment = db.scalar(
