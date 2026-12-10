@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block content %}
+<a href="/admin/veranstaltungen/{{ event.id }}">Zur Veranstaltung</a>
+<h1>Excel-Kontakte prüfen</h1>
+<p>{{ event.name }}</p>
+<p>Die erste Zeile braucht die Spalte „E-Mail“. „Vorname“ und „Nachname“ sind optional.
+  Erlaubt sind XLSX-Dateien bis 2 MiB mit höchstens 500 Datenzeilen und 40 Spalten.
+  Die Vorschau speichert keine Kontakte und verschickt keine Nachrichten.</p>
+{% if error %}<p class="alert alert-danger" role="alert">{{ error }}</p>{% endif %}
+<form method="post" enctype="multipart/form-data" action="/admin/veranstaltungen/{{ event.id }}/einladungen/import" class="mb-4">
+  <label for="import-file" class="form-label">Excel-Datei</label>
+  <input id="import-file" name="file" type="file" class="form-control mb-2" accept=".xlsx" required>
+  <button class="btn btn-primary">Vorschau anzeigen</button>
+</form>
+{% if rows %}
+{% set labels = {"valid": "Neu", "existing": "Bereits bei dieser Veranstaltung", "duplicate": "Doppelt in der Datei", "invalid": "Ungültige Angaben"} %}
+<h2>Vorschau</h2>
+<div class="table-responsive">
+  <table class="table">
+    <thead><tr><th scope="col">Zeile</th><th scope="col">E-Mail</th><th scope="col">Name</th><th scope="col">Status</th></tr></thead>
+    <tbody>
+      {% for row in rows %}
+      <tr data-status="{{ row.status }}"><td>{{ row.number }}</td><td>{{ row.email or '–' }}</td><td>{{ row.first_name }} {{ row.last_name }}</td><td>{{ labels[row.status] }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

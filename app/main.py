@@ -27,6 +27,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from app.api.admin_branding import router as admin_branding_router
 from app.api.admin_guardians import router as admin_guardians_router
+from app.api.admin_invitation_import import router as admin_invitation_import_router
 from app.api.admin_legal import router as admin_legal_router
 from app.api.admin_mail import router as admin_mail_router
 from app.api.admin_permissions import router as admin_permissions_router
@@ -213,6 +214,7 @@ app.include_router(contact_router)
 app.include_router(public_router)
 app.include_router(admin_branding_router)
 app.include_router(admin_guardians_router)
+app.include_router(admin_invitation_import_router)
 app.include_router(admin_legal_router)
 app.include_router(admin_privacy_export_router)
 app.include_router(admin_mail_router)
