@@ -98,6 +98,7 @@ from app.services.checkins import (
 from app.services.email_addresses import EmailAddressError, validate_email_address
 from app.services.event_archive import event_for_update, set_publication
 from app.services.event_exports import table_download
+from app.services.event_invitations import can_manage_invitations
 from app.services.mail_delivery import (
     BATCH_LIMIT,
     MailDeliveryError,
@@ -844,6 +845,9 @@ def event_admin_detail(
         {
             "request": request,
             "event": event,
+            "can_manage_event_invitations": can_manage_invitations(
+                db, event_id, admin_user
+            ),
             "assignment_statuses": list(AssignmentStatus),
         },
     )

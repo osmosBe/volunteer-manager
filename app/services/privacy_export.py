@@ -14,6 +14,8 @@ from app.models import (
     AuditLog,
     Block,
     BriefingConfirmation,
+    Event,
+    EventInvitation,
     OutboxMessage,
     Volunteer,
 )
@@ -66,7 +68,7 @@ def readable_json(raw: str) -> str:
 class Candidate:
     key: str
     label: str
-    record: Volunteer | Block | FutureContact
+    record: Volunteer | Block | FutureContact | EventInvitation
 
 
 def find_candidates(db: Session, addresses: str) -> dict[str, Candidate]:
@@ -111,6 +113,14 @@ def find_candidates(db: Session, addresses: str) -> dict[str, Candidate]:
     ):
         key = f"kontakt-{contact.id}"
         candidates[key] = Candidate(key, f"Wiederkontakt · {contact.email}", contact)
+    for invite, event_name in db.execute(
+        select(EventInvitation, Event.name)
+        .join(Event, Event.id == EventInvitation.event_id)
+        .where(EventInvitation.email_hash.in_(hashes))
+        .order_by(EventInvitation.id)
+    ):
+        key = f"einladung-{invite.id}"
+        candidates[key] = Candidate(key, f"Einladungsliste · {event_name}", invite)
     return candidates
 
 
@@ -326,6 +336,20 @@ def render_copy(
         record = candidates[key].record
         if isinstance(record, Volunteer):
             parts.extend(registration_sections(db, record))
+        elif isinstance(record, EventInvitation):
+            event = db.get(Event, record.event_id)
+            parts.append(
+                section(
+                    "Veranstaltungsbezogene Einladungsliste",
+                    Veranstaltung=event.name if event else None,
+                    E_Mail=record.email,
+                    Vorname=record.first_name,
+                    Nachname=record.last_name,
+                    Herkunft=record.source,
+                    Erfasst=record.created_at,
+                    Ausschluss_am=record.opted_out_at,
+                )
+            )
         elif isinstance(record, FutureContact):
             parts.append(
                 section(

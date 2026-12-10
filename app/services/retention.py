@@ -17,6 +17,8 @@ from app.models import (
     CheckIn,
     CheckInMaterial,
     Event,
+    EventInvitation,
+    EventInvitationManager,
     EventStatus,
     FileRecord,
     FutureContact,
@@ -47,6 +49,8 @@ MODES = {"off": "Aus", "confirm": "Nach Bestätigung", "automatic": "Automatisch
 LABELS = {
     "events": "Veranstaltungen",
     "volunteers": "Anmeldungen",
+    "event_invitation_managers": "Berechtigungen für Einladungen",
+    "event_invitation_recipients": "Einladungsliste und Sperrvermerke",
     "teams": "Bereiche",
     "roles": "Rollen",
     "shifts": "Schichten",
@@ -310,6 +314,21 @@ def _event_scope(db, scope, where, lock, limit=None):
     scope.details.extend(
         db.scalars(select(Event.name).where(Event.id.in_(events)).order_by(Event.id))
     )
+    _rows(
+        db,
+        scope,
+        EventInvitation,
+        EventInvitation.event_id.in_(events),
+        EventInvitation.opted_out_at,
+        lock=lock,
+    )
+    _rows(
+        db,
+        scope,
+        EventInvitationManager,
+        EventInvitationManager.event_id.in_(events),
+        lock=lock,
+    )
     teams = _rows(db, scope, Team, Team.event_id.in_(events), lock=lock)
     _rows(db, scope, TeamMaterial, TeamMaterial.team_id.in_(teams), lock=lock)
     _rows(db, scope, Role, Role.team_id.in_(teams), lock=lock)
@@ -436,6 +455,15 @@ def deletion_scope(
         _rows(
             db,
             scope,
+            EventInvitation,
+            EventInvitation.email_hash == deterministic_email_hash(email),
+            EventInvitation.opted_out_at,
+            lock=lock,
+        )
+
+        _rows(
+            db,
+            scope,
             Block,
             Block.email_hash == deterministic_email_hash(email),
             lock=lock,
@@ -477,7 +505,15 @@ def apply_scope(
     # clear non-null FKs or load file bytes. Audit records have no physical FK.
     if scope.ids.get("volunteers"):
         reassign_contact_sources(db, scope.ids["volunteers"])
-    for model in (AuditLog, Block, OutboxMessage, FutureContact, Volunteer, Event):
+    for model in (
+        AuditLog,
+        Block,
+        OutboxMessage,
+        FutureContact,
+        EventInvitation,
+        Volunteer,
+        Event,
+    ):
         ids = scope.ids.get(model.__tablename__)
         if ids:
             db.execute(
