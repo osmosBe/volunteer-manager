@@ -104,6 +104,74 @@ def test_promote_first_waitlisted_preserves_order_and_audits(db):
     )
 
 
+@pytest.mark.parametrize("shift_status", [ShiftStatus.closed, ShiftStatus.cancelled])
+def test_waitlist_cannot_be_promoted_on_inactive_shift(db, shift_status):
+    event, shift = build_shift(db)
+    waiting = ShiftAssignment(
+        volunteer=volunteer_for(db, event, 1),
+        shift=shift,
+        assignment_status=AssignmentStatus.waitlisted,
+    )
+    shift.status = shift_status
+    db.add(waiting)
+    db.commit()
+
+    with pytest.raises(AdminWorkflowError, match="kein Nachrücken möglich"):
+        promote_first_waitlisted(db, shift)
+    db.rollback()
+
+    db.refresh(waiting)
+    assert waiting.assignment_status == AssignmentStatus.waitlisted
+    assert waiting.confirmed_at is None
+    assert db.scalar(select(AuditLog)) is None
+    assert db.scalar(select(OutboxMessage)) is None
+
+
+def test_planning_disables_waitlist_promotion_after_shift_cancellation(db, monkeypatch):
+    event, shift = build_shift(db)
+    waiting = ShiftAssignment(
+        volunteer=volunteer_for(db, event, 1),
+        shift=shift,
+        assignment_status=AssignmentStatus.waitlisted,
+    )
+    db.add(waiting)
+    db.commit()
+    planning_path = f"/admin/veranstaltungen/{event.id}"
+    promotion_path = f"/admin/schichten/{shift.id}/warteliste/nachruecken"
+    Session = sessionmaker(bind=db.get_bind())
+
+    def override_get_db():
+        with Session() as session:
+            yield session
+
+    def unexpected_send(*_args):
+        pytest.fail("A cancelled shift must not trigger the mail dispatcher.")
+
+    monkeypatch.setitem(app.dependency_overrides, get_db, override_get_db)
+    monkeypatch.setattr("app.main.send_pending_automatic_messages", unexpected_send)
+    client = TestClient(app, headers={"Sec-Fetch-Site": "same-origin"})
+
+    before = client.get(planning_path)
+    assert before.status_code == 200
+    assert promotion_path in before.text
+
+    shift.status = ShiftStatus.cancelled
+    db.commit()
+
+    after = client.get(planning_path)
+    assert after.status_code == 200
+    assert "1 Warteliste" in after.text
+    assert promotion_path not in after.text
+    result = client.post(promotion_path)
+    assert result.status_code == 422
+    assert "kein Nachrücken möglich" in result.text
+
+    db.refresh(waiting)
+    assert waiting.assignment_status == AssignmentStatus.waitlisted
+    assert db.scalar(select(AuditLog)) is None
+    assert db.scalar(select(OutboxMessage)) is None
+
+
 def test_rejection_cancels_active_work_and_queues_explanation(db):
     event, shift = build_shift(db)
     volunteer = volunteer_for(db, event, 1)
