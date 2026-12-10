@@ -1,17 +1,18 @@
 {% extends "base.html" %}
-{% from "components/participation.html" import assignment_labels %}
+{% from "components/participation.html" import assignment_labels, guardian_status %}
 {% block content %}
 <section class="mx-auto" style="max-width: 42rem">
   <p class="text-uppercase text-muted mb-1">QR-Check-in</p>
   <h1>{{ assignment.volunteer.first_name }} {{ assignment.volunteer.last_name }}</h1>
   <div class="card mb-3"><div class="card-body">
+    {{ guardian_status(assignment.volunteer, document_link=navigation.can_use_dashboard) }}
     <h2 class="h5">{{ assignment.shift.title }}</h2>
     <p>{{ assignment.shift.starts_at.strftime('%d.%m.%Y %H:%M') }}–{{ assignment.shift.ends_at.strftime('%H:%M') }} Uhr<br>{{ assignment.shift.location or 'Treffpunkt offen' }}</p>
-    <p>Status: <strong>{{ assignment_labels[assignment.assignment_status.value] }}</strong></p>
+    <p>Zuteilungsstatus: <strong>{{ assignment_labels[assignment.assignment_status.value] }}</strong></p>
   </div></div>
-  {% if assignment.assignment_status.value == 'confirmed' and assignment.volunteer.checkin_block %}
-        <p class="alert alert-warning">{{ assignment.volunteer.checkin_block }}</p>
-      {% elif assignment.assignment_status.value == 'confirmed' %}
+  {% if assignment.assignment_status.value == 'confirmed' and arrival_block(assignment) %}
+    <p class="alert alert-warning">{{ arrival_block(assignment) }}</p>
+  {% elif assignment.assignment_status.value == 'confirmed' %}
     <form class="card card-body" method="post" action="/admin/check-in/{{ assignment.id }}">
       <h2 class="h5">Material ausgeben und einchecken</h2>
       {% include "_checkin_material_fields.html" %}

@@ -5,6 +5,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from threading import Barrier
+from threading import Event as ThreadEvent
 from uuid import uuid4
 
 import pytest
@@ -12,7 +13,8 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import sessionmaker
 
 from app.database.base import Base
-from app.database.session import create_database_engine
+from app.database.session import create_database_engine, lock_for_update
+from app.main import update_shift_status
 from app.models import (
     AssignmentStatus,
     AuditLog,
@@ -246,6 +248,73 @@ def test_parallel_checkin_reuses_the_original_checkin(booking_db):
             db.get(ShiftAssignment, assignment_id).assignment_status
             == AssignmentStatus.checked_in
         )
+
+
+@pytest.mark.parametrize("cancel_first", [True, False])
+def test_shift_cancellation_serializes_with_first_arrival(booking_db, cancel_first):
+    sessions, event_id, (shift_id, _) = booking_db
+    with sessions() as db:
+        result = create_registration(
+            db, db.get(Event, event_id), contact(1), [shift_id]
+        )
+        verify_registration(db, result)
+        approve_participation(db, result.volunteer, actor="manager")
+        assignment_id = result.assignments[0].id
+
+    def cancel(db):
+        update_shift_status(
+            shift_id, db=db, admin_user=None, status_value="cancelled", needed_count=1
+        )
+
+    def arrive(db, assignment):
+        check_in_assignment(
+            db, assignment, lanyard=True, wristband=False, radio=False, other=None
+        )
+
+    loaded = ThreadEvent()
+
+    def second():
+        with sessions() as db:
+            assignment = db.get(ShiftAssignment, assignment_id)
+            assert assignment.shift.status == ShiftStatus.open
+            assert assignment.checkin is None
+            loaded.set()
+            if cancel_first:
+                with pytest.raises(CheckInError, match="Schicht wurde abgesagt"):
+                    arrive(db, assignment)
+            else:
+                cancel(db)
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        with sessions() as db:
+            assignment = db.get(ShiftAssignment, assignment_id)
+            # Hold the same shift lock as the winning route/service until commit.
+            if not cancel_first:
+                lock_for_update(db, assignment.volunteer)
+            lock_for_update(db, assignment.shift)
+            pending = executor.submit(second)
+            assert loaded.wait(timeout=10)
+            if cancel_first:
+                cancel(db)
+            else:
+                arrive(db, assignment)
+        pending.result(timeout=15)
+
+    with sessions() as db:
+        assignment = db.get(ShiftAssignment, assignment_id)
+        assert assignment.shift.status == ShiftStatus.cancelled
+        checkin_count = db.scalar(
+            select(func.count(CheckIn.id)).where(CheckIn.assignment_id == assignment_id)
+        )
+        if cancel_first:
+            assert assignment.assignment_status == AssignmentStatus.confirmed
+            assert assignment.checked_in_at is None
+            assert assignment.checkin is None
+            assert checkin_count == 0
+        else:
+            assert assignment.assignment_status == AssignmentStatus.checked_in
+            assert assignment.checkin.lanyard_issued
+            assert checkin_count == 1
 
 
 def test_parallel_checkin_respects_shared_material_stock(booking_db):
