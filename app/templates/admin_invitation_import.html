@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block content %}
+<a href="/admin/veranstaltungen/{{ event.id }}">Zur Veranstaltung</a>
+<h1>Excel-Kontakte prüfen</h1>
+<p>{{ event.name }}</p>
+<p>Die erste Zeile braucht die Spalte „E-Mail“. „Vorname“ und „Nachname“ sind optional.
+  Erlaubt sind XLSX-Dateien bis 2 MiB mit höchstens 500 Datenzeilen und 40 Spalten.
+  Die Vorschau speichert keine Kontakte und verschickt keine Nachrichten.</p>
+{% if summary %}
+<p class="alert alert-success" role="status">{{ summary[0] }} Kontakte übernommen, {{ summary[1] }} übersprungen. Es wurde nichts verschickt.</p>
+<p><a href="/admin/veranstaltungen/{{ event.id }}/einladungen/import">Einladungsliste anzeigen</a></p>
+{% endif %}
+{% if error %}<p class="alert alert-danger" role="alert">{{ error }}</p>{% endif %}
+<form method="post" enctype="multipart/form-data" action="/admin/veranstaltungen/{{ event.id }}/einladungen/import" class="mb-4">
+  <label for="import-file" class="form-label">Excel-Datei</label>
+  <input id="import-file" name="file" type="file" class="form-control mb-2" accept=".xlsx" required>
+  <button class="btn btn-primary">Vorschau anzeigen</button>
+</form>
+{% if rows %}
+{% set labels = {"valid": "Neu", "registered": "Bereits angemeldet", "listed": "Schon auf der Einladungsliste", "excluded": "Von Einladungen ausgeschlossen", "duplicate": "Doppelt in der Datei", "invalid": "Ungültige Angaben"} %}
+<h2>Vorschau</h2>
+<div class="table-responsive">
+  <table class="table">
+    <thead><tr><th scope="col">Zeile</th><th scope="col">E-Mail</th><th scope="col">Name</th><th scope="col">Status</th></tr></thead>
+    <tbody>
+      {% for row in rows %}
+      <tr data-status="{{ row.status }}"><td>{{ row.number }}</td><td>{{ row.email or '–' }}</td><td>{{ row.first_name }} {{ row.last_name }}</td><td>{{ labels[row.status] }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% if token %}
+<section class="mb-4">
+  <h2>Kontakte in die Einladungsliste übernehmen</h2>
+  <p>Wähle dieselbe Datei erneut aus. Übernommen werden nur neue, gültige und nicht gesperrte Kontakte. Die Vorschau gilt 15 Minuten.</p>
+  <form method="post" enctype="multipart/form-data" action="/admin/veranstaltungen/{{ event.id }}/einladungen/import/uebernehmen">
+    <input type="hidden" name="token" value="{{ token }}">
+    <label for="confirm-file" class="form-label">Dieselbe Excel-Datei</label>
+    <input id="confirm-file" name="file" type="file" class="form-control mb-2" accept=".xlsx" required>
+    <label for="import-source" class="form-label">Herkunft der Liste, ohne personenbezogene Details</label>
+    <input id="import-source" name="source" class="form-control mb-2" maxlength="160" required>
+    <label class="d-block mb-2"><input type="checkbox" name="authorized" value="yes" required> Ich habe geprüft, dass diese Kontakte für Einladungen zu dieser Veranstaltung verwendet werden dürfen.</label>
+    <button class="btn btn-primary">Übernehmen, ohne zu verschicken</button>
+  </form>
+</section>
+{% elif not confirm_ready %}
+<p role="status">Die Vorschau ist verfügbar. Für die Übernahme fehlt eine sichere Serverkonfiguration.</p>
+{% endif %}
+{% endif %}
+{% if selection is not none %}
+<section class="mb-4">
+  <h2>Vorschau der Empfängerauswahl</h2>
+  <p>{{ selection[0]|length }} ausgewählt, {{ selection[1] }} nicht mehr verfügbar. Es wurde nichts verschickt.</p>
+  <ul>{% for row in selection[0] %}<li>{{ row.email }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% if not rows and not summary and not error and selection is none %}
+<section class="mb-4">
+  <h2>Einladungsliste</h2>
+  <p>Diese Kontakte sind nicht als Teilnehmende angemeldet. Es gibt hier keinen Versand.</p>
+  {% if recipients %}
+  <form method="post" action="/admin/veranstaltungen/{{ event.id }}/einladungen/import/auswahl">
+    <ul class="list-unstyled">{% for row in recipients %}<li><label><input type="checkbox" name="recipient_ids" value="{{ row.id }}"> {{ row.email }}{% if row.first_name or row.last_name %} ({{ row.first_name or '' }} {{ row.last_name or '' }}){% endif %}</label></li>{% endfor %}</ul>
+    <button class="btn btn-outline-primary">Auswahl prüfen</button>
+  </form>
+  {% else %}<p>Auf dieser Seite stehen keine Einladungsadressen.</p>{% endif %}
+  {% if page > 1 %}<a href="?page={{ page - 1 }}">Zurück</a>{% endif %}
+  {% if has_more %}<a href="?page={{ page + 1 }}">Weitere Kontakte</a>{% endif %}
+  <h3 class="h5">Keine Einladung an diese Adresse</h3>
+  <p>Gilt für diese Veranstaltung und bleibt auch bei einem erneuten Import bestehen.</p>
+  <form method="post" action="/admin/veranstaltungen/{{ event.id }}/einladungen/import/sperren">
+    <label for="omit-email" class="form-label">E-Mail-Adresse</label>
+    <input name="email" id="omit-email" type="email" maxlength="255" class="form-control mb-2" required>
+    <button class="btn btn-outline-secondary">Adresse ausschließen</button>
+  </form>
+</section>
+{% endif %}
+{% if grants is not none %}
+<section class="mb-4">
+  <h2>Wer darf die Einladungsliste bearbeiten?</h2>
+  <p>Admins haben Zugriff. Eine Person mit der Manager-Rolle braucht zusätzlich eine Freigabe für diese Veranstaltung. Verwende ihre Benutzer-ID aus der Anmeldung, keine Mailadresse.</p>
+  {% if event.status.value != "archived" %}
+  <form method="post" action="/admin/veranstaltungen/{{ event.id }}/einladungen/import/berechtigung" class="mb-3">
+    <input type="hidden" name="action" value="grant">
+    <label for="invite-subject" class="form-label">Benutzer-ID</label>
+    <input id="invite-subject" name="subject" required maxlength="255" class="form-control mb-2">
+    <button class="btn btn-outline-primary">Freigabe erteilen</button>
+  </form>
+  {% endif %}
+  {% for grant in grants %}
+  <form method="post" action="/admin/veranstaltungen/{{ event.id }}/einladungen/import/berechtigung">
+    <input type="hidden" name="subject" value="{{ grant.subject }}">
+    <input type="hidden" name="action" value="revoke">
+    <span>{{ grant.subject }}</span> <button class="btn btn-sm btn-outline-secondary">Freigabe entziehen</button>
+  </form>
+  {% endfor %}
+</section>
+{% endif %}
+{% endblock %}

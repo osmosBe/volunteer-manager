@@ -33,6 +33,7 @@ from app.models.core import (
     VolunteerCustomField,
     VolunteerStatus,
 )
+from app.models.event_invitation import EventInvitation, EventInvitationManager
 from app.models.future_contact import FutureContact
 
 __all__ = [
@@ -47,6 +48,8 @@ __all__ = [
     "BrandingSettings",
     "EligibilityStatus",
     "Event",
+    "EventInvitation",
+    "EventInvitationManager",
     "EventStatus",
     "Briefing",
     "BriefingConfirmation",

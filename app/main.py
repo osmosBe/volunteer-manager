@@ -27,6 +27,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from app.api.admin_branding import router as admin_branding_router
 from app.api.admin_guardians import router as admin_guardians_router
+from app.api.admin_invitation_import import router as admin_invitation_import_router
 from app.api.admin_legal import router as admin_legal_router
 from app.api.admin_mail import router as admin_mail_router
 from app.api.admin_permissions import router as admin_permissions_router
@@ -97,6 +98,7 @@ from app.services.checkins import (
 from app.services.email_addresses import EmailAddressError, validate_email_address
 from app.services.event_archive import event_for_update, set_publication
 from app.services.event_exports import table_download
+from app.services.event_invitations import can_manage_invitations
 from app.services.mail_delivery import (
     BATCH_LIMIT,
     MailDeliveryError,
@@ -213,6 +215,7 @@ app.include_router(contact_router)
 app.include_router(public_router)
 app.include_router(admin_branding_router)
 app.include_router(admin_guardians_router)
+app.include_router(admin_invitation_import_router)
 app.include_router(admin_legal_router)
 app.include_router(admin_privacy_export_router)
 app.include_router(admin_mail_router)
@@ -842,6 +845,9 @@ def event_admin_detail(
         {
             "request": request,
             "event": event,
+            "can_manage_event_invitations": can_manage_invitations(
+                db, event_id, admin_user
+            ),
             "assignment_statuses": list(AssignmentStatus),
         },
     )
