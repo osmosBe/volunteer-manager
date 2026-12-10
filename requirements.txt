@@ -15,3 +15,6 @@ authlib==1.9.1
 itsdangerous==2.2.0
 Pillow==13.0.0
 xlsxwriter==3.3.5
+
+openpyxl==3.1.5
+defusedxml==0.7.1
